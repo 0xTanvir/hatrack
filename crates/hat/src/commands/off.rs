@@ -1,9 +1,10 @@
-//! `hat off`: removes the pin. It works through the hook, like `hat wear`.
+//! `hat off` without the hook. See `wear.rs`.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
+use super::hook_required;
 use crate::ExitStatus;
 
 pub(crate) fn run() -> Result<ExitStatus> {
-    bail!("cannot remove the pin: `hat off` needs the shell hook, which is not implemented yet")
+    hook_required("off")
 }

@@ -1,12 +1,14 @@
-//! `hat doctor`: checks that context files parse and that each `[tools.*]` section has its
-//! executable. The hook check waits for the hook.
+//! `hat doctor`: checks that context files parse, that each `[tools.*]` section has its
+//! executable, and that the hook is loaded.
 
+use std::env;
 use std::io::{self, Write};
 
 use anyhow::Result;
 
 use crate::ExitStatus;
 use crate::context::{self, Context, Dirs};
+use crate::shell::STATE_VAR;
 use crate::tools;
 
 pub(crate) fn run() -> Result<ExitStatus> {
@@ -29,12 +31,13 @@ pub(crate) fn run() -> Result<ExitStatus> {
                 writeln!(out, "ok    {}", file.display())?;
                 // A missing tool is a warning, so one set of context files works on every
                 // machine.
-                for tool in context.tools.keys() {
-                    if tools::find_executable(tool).is_none() {
-                        let executable = tools::executable_name(tool);
+                for tool in &context.tools {
+                    let name = &tool.name;
+                    if tools::find_executable(name).is_none() {
+                        let exe = tools::executable_name(name);
                         writeln!(
                             out,
-                            "warn  {}: [tools.{tool}] has no {executable} on PATH",
+                            "warn  {}: [tools.{name}] has no {exe} on PATH",
                             context.id
                         )?;
                     }
@@ -48,7 +51,17 @@ pub(crate) fn run() -> Result<ExitStatus> {
         }
     }
 
-    writeln!(out, "skip  shell hook: `hat hook` is not implemented yet")?;
+    // The hook exports its state on the first prompt, so the variable shows the hook has run in
+    // this shell or in one it was started from.
+    if env::var_os(STATE_VAR).is_some() {
+        writeln!(out, "ok    shell hook is loaded")?;
+    } else {
+        failed = true;
+        writeln!(
+            out,
+            "fail  shell hook is not loaded; add `eval \"$(hat hook zsh)\"` to ~/.zshrc and open a new shell"
+        )?;
+    }
 
     Ok(if failed {
         ExitStatus::Failure

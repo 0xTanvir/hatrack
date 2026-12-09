@@ -43,12 +43,15 @@ impl From<ExitStatus> for ExitCode {
 pub fn run(args: Args) -> Result<ExitStatus> {
     match args.command {
         None => commands::current::run(Printer::new(args.json)),
-        Some(Command::Wear { id }) => commands::wear::run(&id),
+        // `wear` and `off` are only reached when the `hat` shell function is not loaded. With
+        // the hook, the function sends them to `export`.
+        Some(Command::Wear { .. }) => commands::wear::run(),
         Some(Command::Off) => commands::off::run(),
         Some(Command::Why { json }) => commands::why::run(Printer::new(json)),
         Some(Command::Ls { json }) => commands::ls::run(Printer::new(json)),
         Some(Command::Doctor) => commands::doctor::run(),
         Some(Command::Hook { shell }) => commands::hook::run(shell.into()),
         Some(Command::Completions { shell }) => commands::completions::run(shell),
+        Some(Command::Export { shell, action }) => commands::export::run(shell.into(), action),
     }
 }

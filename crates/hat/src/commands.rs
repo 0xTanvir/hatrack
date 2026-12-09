@@ -3,14 +3,16 @@
 use std::env;
 use std::path::PathBuf;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
 
+use crate::ExitStatus;
 use crate::context::{self, Context, Dirs, PIN_VAR, Resolution};
 
 pub(crate) mod completions;
 pub(crate) mod current;
 pub(crate) mod doctor;
+pub(crate) mod export;
 pub(crate) mod hook;
 pub(crate) mod ls;
 pub(crate) mod off;
@@ -30,7 +32,11 @@ impl Snapshot {
         let dirs = Dirs::from_env()?;
         let cwd = env::current_dir().context("could not determine the current directory")?;
         let pinned = env::var(PIN_VAR).ok().filter(|id| !id.is_empty());
-        let contexts = context::load_all(&dirs)?;
+        let loaded = context::load_all(&dirs)?;
+        for err in &loaded.errors {
+            eprintln!("hat: warning: {}", format!("{err:#}").trim_end());
+        }
+        let contexts = loaded.contexts;
         Ok(Self {
             dirs,
             cwd,
@@ -58,4 +64,13 @@ impl<'a> From<&'a Context> for ContextRef<'a> {
             name: &context.name,
         }
     }
+}
+
+/// The answer of `hat wear` and `hat off` when the binary is called directly. A process cannot
+/// change its parent shell, so both only work through the `hat` function the hook defines.
+fn hook_required(command: &str) -> Result<ExitStatus> {
+    bail!(
+        "`hat {command}` changes the current shell, which needs the shell hook.\n\
+         Add this line to ~/.zshrc and open a new shell:\n\n    eval \"$(hat hook zsh)\""
+    )
 }

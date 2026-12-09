@@ -45,6 +45,22 @@ pub enum Command {
     Hook { shell: HookShell },
     /// Print a completion script
     Completions { shell: clap_complete::Shell },
+    /// Print shell code for the hook to evaluate. The hook is the only caller.
+    #[command(hide = true)]
+    Export {
+        shell: HookShell,
+        #[command(subcommand)]
+        action: Option<ExportAction>,
+    },
+}
+
+/// What the `hat` shell function forwards to `hat export`.
+#[derive(Debug, Subcommand)]
+pub enum ExportAction {
+    /// Pin this shell to a context
+    Wear { id: String },
+    /// Remove the pin
+    Off,
 }
 
 /// The shells `hat hook` accepts.
