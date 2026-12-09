@@ -25,3 +25,5 @@ rustc-ice-*.txt
 
 # Temp
 /temp
+
+.DS_Store

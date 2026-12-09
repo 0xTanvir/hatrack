@@ -76,6 +76,7 @@ Config can live in git; state stays local.
     globex.toml
 ~/.local/state/hat/
   contexts/acme/           # {state_dir}: per-context files, such as isolated config dirs
+  focus                    # the id of the focus context, when one is worn
 ```
 
 A shell's context is the first match in this order:
@@ -83,7 +84,10 @@ A shell's context is the first match in this order:
 1. `HAT_CONTEXT` in the environment, set by `hat wear <id>`, which pins that shell.
 2. A `.hat.toml` file in the current directory or an ancestor, containing only `context = "<id>"`.
 3. The longest `[match].paths` prefix of the current directory.
-4. No context; the hook restores the original environment.
+4. The focus context: the one context worn for the whole machine, set in the Hatrack app and stored in `~/.local/state/hat/focus`.
+5. No context; the hook restores the original environment.
+
+The focus is ambient, so it ranks below everything a shell or a directory says about itself. A focus that names a context that no longer exists is ignored.
 
 The hook resolves the context on every prompt, which is only a path comparison. Tools run only when the resolved context changes.
 
@@ -221,7 +225,7 @@ Tools run as trusted code with your full privileges; the contract is an agreemen
 
 ## Repository layout
 
-The `hatrack` repository starts as a Cargo workspace with one crate. It keeps ruff's conventions for a CLI crate and leaves the multi-crate split for later.
+The `hatrack` repository is a Cargo workspace. `crates/hat` is the CLI and its library; it keeps ruff's conventions for a CLI crate and leaves the multi-crate split for later. `crates/hatrack` is the desktop app, built with gpui on top of that library.
 
 ```
 hatrack/
@@ -279,11 +283,11 @@ Each item was in the earlier draft and is left out of the first build. The right
 | `hat_protocol` crate and a JSON Schema for the contract | A second Rust tool wants to share the input and output types. |
 | JSON-RPC with long-lived tool processes | A tool needs progress reporting, status polling or to call back into `hat`. |
 | Tool manifest, `hat tool add`, binary hash pinning | People other than you install tools. |
-| Separate session and focus contexts, `hat focus` | The timer or Docker tool needs one machine-wide context while shells differ. |
+| A `hat focus` command, and tools that act on the focus context alone | The timer or Docker tool needs one machine-wide context while shells differ. |
 | Secret references such as keychain and 1Password | A context needs a token that cannot live in a per-context config directory. |
 | `extends` between context files | Two contexts share enough settings that copying hurts. |
 | Tool ordering, required tools, a degraded exit code | Two tools depend on each other. |
 | Per-tool `status` and `doctor` | A prompt segment or GUI wants to show tool state. |
 | `hat exec`, `hat new`, `hat edit`, `hat migrate` | Scripts need one-off runs, or `schema = 2` exists. |
 | Cache of the merged environment | Measured prompt delay from the hook exceeds 10 ms. |
-| TUI, GUI, MCP server, Windows support | The CLI is in daily use. |
+| TUI, MCP server, Windows support | The CLI is in daily use. |

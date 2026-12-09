@@ -73,6 +73,39 @@ pub fn find_executable(tool: &str) -> Option<PathBuf> {
         })
 }
 
+/// Lists every `hat-<name>` executable on `PATH` as `(name, path)`, sorted by name. Where two
+/// directories hold the same name, the first one wins, as it does when the shell runs it.
+pub fn installed() -> Vec<(String, PathBuf)> {
+    let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let Some(path) = env::var_os("PATH") else {
+        return Vec::new();
+    };
+
+    for dir in env::split_paths(&path) {
+        let Ok(entries) = dir.read_dir() else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name) = file_name
+                .to_str()
+                .and_then(|name| name.strip_prefix("hat-"))
+            else {
+                continue;
+            };
+            // `Path::metadata` follows symlinks, which is how package managers install.
+            let is_executable = entry
+                .path()
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+            if is_executable && !name.is_empty() {
+                found.entry(name.to_owned()).or_insert_with(|| entry.path());
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// Runs `<exe> activate` and parses the environment delta it prints.
 ///
 /// `input` is JSON, not [`Input`], because the caller keeps the exact value to replay for
