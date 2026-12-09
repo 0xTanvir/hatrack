@@ -24,6 +24,7 @@ struct Snapshot {
     dirs: Dirs,
     cwd: PathBuf,
     pinned: Option<String>,
+    focus: Option<String>,
     contexts: Vec<Context>,
 }
 
@@ -32,6 +33,7 @@ impl Snapshot {
         let dirs = Dirs::from_env()?;
         let cwd = env::current_dir().context("could not determine the current directory")?;
         let pinned = env::var(PIN_VAR).ok().filter(|id| !id.is_empty());
+        let focus = context::read_focus(&dirs);
         let loaded = context::load_all(&dirs)?;
         for err in &loaded.errors {
             eprintln!("hat: warning: {}", format!("{err:#}").trim_end());
@@ -41,12 +43,18 @@ impl Snapshot {
             dirs,
             cwd,
             pinned,
+            focus,
             contexts,
         })
     }
 
     fn resolve(&self) -> Result<Option<Resolution<'_>>> {
-        context::resolve(&self.contexts, &self.cwd, self.pinned.as_deref())
+        context::resolve(
+            &self.contexts,
+            &self.cwd,
+            self.pinned.as_deref(),
+            self.focus.as_deref(),
+        )
     }
 }
 

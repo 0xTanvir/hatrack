@@ -55,6 +55,41 @@ impl Dirs {
     pub fn state_dir(&self, id: &str) -> PathBuf {
         self.state.join("contexts").join(id)
     }
+
+    /// The file that holds the id of the focus context.
+    pub fn focus_file(&self) -> PathBuf {
+        self.state.join("focus")
+    }
+}
+
+/// Reads the focus context: the one context worn for the whole machine, set by the desktop app.
+/// A missing or unreadable file means none.
+pub fn read_focus(dirs: &Dirs) -> Option<String> {
+    let text = fs::read_to_string(dirs.focus_file()).ok()?;
+    let id = text.trim();
+    is_valid_id(id).then(|| id.to_owned())
+}
+
+/// Sets the focus context, or clears it with `None`. Shells notice at their next prompt.
+pub fn write_focus(dirs: &Dirs, id: Option<&str>) -> Result<()> {
+    let file = dirs.focus_file();
+    let Some(id) = id else {
+        return match fs::remove_file(&file) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                Err(err).with_context(|| format!("failed to remove {}", file.display()))
+            }
+            _ => Ok(()),
+        };
+    };
+
+    fs::create_dir_all(&dirs.state)
+        .with_context(|| format!("failed to create {}", dirs.state.display()))?;
+    // Write then rename, so a shell reading the file at this moment sees the old id or the new
+    // one and never half of either.
+    let temp = file.with_extension("tmp");
+    fs::write(&temp, format!("{id}\n"))
+        .with_context(|| format!("failed to write {}", temp.display()))?;
+    fs::rename(&temp, &file).with_context(|| format!("failed to replace {}", file.display()))
 }
 
 /// The XDG spec says to ignore a relative path in these variables.
@@ -322,6 +357,8 @@ pub enum Source {
     Marker { file: PathBuf },
     /// A `[match].paths` entry is the longest prefix of the current directory.
     Path { prefix: PathBuf },
+    /// Nothing more specific applies and this is the focus context, worn for the whole machine.
+    Focus,
 }
 
 impl fmt::Display for Source {
@@ -330,6 +367,7 @@ impl fmt::Display for Source {
             Source::Pin => write!(f, "pinned by {PIN_VAR}"),
             Source::Marker { file } => write!(f, "named by {}", file.display()),
             Source::Path { prefix } => write!(f, "matched path {}", prefix.display()),
+            Source::Focus => write!(f, "the focus context, worn in Hatrack"),
         }
     }
 }
@@ -341,13 +379,16 @@ pub struct Resolution<'a> {
     pub source: Source,
 }
 
-/// Picks the context for a shell: the pin, then a `.hat.toml`, then the longest path prefix.
+/// Picks the context for a shell: the pin, then a `.hat.toml`, then the longest path prefix,
+/// then the focus context.
 ///
-/// `pinned` is the value of `HAT_CONTEXT`. `Ok(None)` means no context applies.
+/// `pinned` is the value of `HAT_CONTEXT` and `focus` is what [`read_focus`] returned.
+/// `Ok(None)` means no context applies.
 pub fn resolve<'a>(
     contexts: &'a [Context],
     cwd: &Path,
     pinned: Option<&str>,
+    focus: Option<&str>,
 ) -> Result<Option<Resolution<'a>>> {
     if let Some(id) = pinned {
         let context = find(contexts, id)
@@ -368,7 +409,18 @@ pub fn resolve<'a>(
         }));
     }
 
-    longest_prefix(contexts, cwd)
+    if let Some(resolution) = longest_prefix(contexts, cwd)? {
+        return Ok(Some(resolution));
+    }
+
+    // The focus is ambient: it was set once, for every shell. A focus that names a context that
+    // no longer exists is ignored, where a stale pin or marker is an error.
+    Ok(focus
+        .and_then(|id| find(contexts, id))
+        .map(|context| Resolution {
+            context,
+            source: Source::Focus,
+        }))
 }
 
 /// Looks a context up by id.

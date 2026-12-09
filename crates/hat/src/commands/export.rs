@@ -54,13 +54,15 @@ pub(crate) fn run(shell: Shell, action: Option<ExportAction>) -> Result<ExitStat
         .iter()
         .map(|err| format!("{err:#}").trim_end().to_owned())
         .collect();
-    let resolution = match context::resolve(&loaded.contexts, &cwd, pin.as_deref()) {
-        Ok(resolution) => resolution,
-        Err(err) => {
-            problems.push(format!("{err:#}"));
-            None
-        }
-    };
+    let focus = context::read_focus(&dirs);
+    let resolution =
+        match context::resolve(&loaded.contexts, &cwd, pin.as_deref(), focus.as_deref()) {
+            Ok(resolution) => resolution,
+            Err(err) => {
+                problems.push(format!("{err:#}"));
+                None
+            }
+        };
     let reported = (!problems.is_empty()).then(|| context::fingerprint(&problems.join("\n")));
     let wanted = resolution.as_ref().map(|resolution| Applied {
         id: resolution.context.id.clone(),

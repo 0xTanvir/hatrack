@@ -49,6 +49,19 @@ hat off            # remove the pin
 hat doctor         # check context files, tool executables and the hook
 ```
 
+## Desktop app
+
+Hatrack is a desktop app that shows the contexts on this machine and lets you wear one for the
+whole machine: shells with no pin, no `.hat.toml` and no matching directory then use it. It
+runs on macOS; Linux and Windows are planned.
+
+```sh
+cargo run -p hatrack
+```
+
+The first build takes a few minutes. See [crates/hatrack](crates/hatrack) for what the app does
+and does not do yet.
+
 ## Develop
 
 ```sh
@@ -57,8 +70,10 @@ cargo fmt --all
 cargo clippy --all-targets
 ```
 
-The workspace has one crate, [crates/hat](crates/hat). The root `Cargo.toml` owns dependency
-versions and lints.
+The workspace has two crates: [crates/hat](crates/hat), the CLI and its library, and
+[crates/hatrack](crates/hatrack), the desktop app. The commands above build the CLI only; add
+`-p hatrack` or `--workspace` for the app. The root `Cargo.toml` owns dependency versions and
+lints.
 
 ## License
 

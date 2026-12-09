@@ -58,7 +58,8 @@ impl fmt::Display for Report<'_> {
                 f,
                 "no context\n\
                  {PIN_VAR} is not set, no {MARKER_FILE} is in {cwd} or above it, \
-                 and no [match].paths entry is a prefix of it",
+                 no [match].paths entry is a prefix of it, \
+                 and no focus context is worn",
                 cwd = self.cwd.display()
             )?,
         }

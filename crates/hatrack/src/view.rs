@@ -1,0 +1,878 @@
+//! The main window: a title bar, the sidebar, and the selected context or the "No context" page.
+//!
+//! gpui redraws by calling `render` again. The view keeps its data and the selection; every
+//! element is rebuilt from those on each call, so there is nothing to keep in sync by hand.
+
+use gpui::{
+    Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString, Stateful,
+    Window, div, prelude::*, px, relative,
+};
+
+use crate::model::{self, ContextCard, Rack, ToolCard};
+use crate::theme::{
+    BORDER, BUTTON, CARD, CARD_BORDER, CHROME, DIVIDER, GLYPH, GLYPH_BORDER, HOVER, IDLE, MUTED,
+    OK, ON_COLOR, PANEL, SELECTED, TEXT, TEXT_CHIP, TEXT_SOFT, WARNING, WINDOW, c,
+};
+use crate::{CloseWindow, Reload};
+
+/// The font for paths, variables and commands. macOS ships it; Linux and Windows will need
+/// their own.
+const MONO: &str = "Menlo";
+
+const SIDEBAR_WIDTH: f32 = 232.;
+/// The horizontal padding of the main pane, one side.
+const MAIN_PADDING: f32 = 32.;
+const GRID_GAP: f32 = 12.;
+
+pub struct RackView {
+    rack: Rack,
+    /// The id of the context on show. `None` shows the "No context" page.
+    selected: Option<String>,
+    /// Why the last wear or take off failed.
+    error: Option<String>,
+    focus: FocusHandle,
+}
+
+impl RackView {
+    pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        // Context files are edited outside the app, so coming back to the window re-reads them.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.reload(cx);
+            }
+        })
+        .detach();
+
+        // Key bindings reach the view only while something in it has focus.
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+
+        let rack = model::load();
+        Self {
+            selected: rack.worn.clone(),
+            rack,
+            error: None,
+            focus,
+        }
+    }
+
+    fn reload(&mut self, cx: &mut Context<'_, Self>) {
+        self.rack = model::load();
+        // `notify` tells gpui this view changed and must be rendered again.
+        cx.notify();
+    }
+
+    fn selected(&self) -> Option<&ContextCard> {
+        let id = self.selected.as_ref()?;
+        self.rack.contexts.iter().find(|context| &context.id == id)
+    }
+
+    fn worn(&self) -> Option<&ContextCard> {
+        let id = self.rack.worn.as_ref()?;
+        self.rack.contexts.iter().find(|context| &context.id == id)
+    }
+
+    /// Wears a context for the whole machine, or takes the worn one off with `None`.
+    fn wear(&mut self, id: Option<String>, cx: &mut Context<'_, Self>) {
+        self.error = model::wear(id.as_deref()).err();
+        if self.error.is_none() {
+            // Taking off goes back to the "No context" page.
+            self.selected = id;
+        }
+        self.reload(cx);
+    }
+
+    /// Cmd-1 to Cmd-9 show the context in that position.
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let keystroke = &event.keystroke;
+        let position = keystroke
+            .key
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=9).contains(n));
+        if let (true, Some(position)) = (keystroke.modifiers.platform, position)
+            && let Some(context) = self.rack.contexts.get(position - 1)
+        {
+            self.selected = Some(context.id.clone());
+            cx.notify();
+        }
+    }
+
+    /// The title bar is drawn by the app; macOS only adds the three window buttons on top.
+    fn titlebar(&self) -> impl IntoElement + use<> {
+        let (color, label) = match self.worn() {
+            Some(context) => (context.color, format!("wearing {}", context.id)),
+            None => (IDLE, "no context".to_owned()),
+        };
+
+        div()
+            .id("titlebar")
+            .h(px(44.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            // Room for the window buttons.
+            .pl(px(84.))
+            .pr(px(14.))
+            .border_b_1()
+            .border_color(c(DIVIDER))
+            .bg(c(CHROME))
+            // A title bar the app draws has to move and zoom the window itself.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .on_click(|event, window, _| {
+                if event.click_count() == 2 {
+                    window.titlebar_double_click();
+                }
+            })
+            .child(square(8., 2., color))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Hatrack"))
+            .child(div().flex_1())
+            .child(mono(label, 12.).text_color(c(MUTED)))
+    }
+
+    /// One context in the sidebar: its color, name, the ON badge when worn, and its key.
+    fn context_row(
+        &self,
+        index: usize,
+        context: &ContextCard,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let id = context.id.clone();
+        let is_selected = self.selected.as_ref() == Some(&context.id);
+        let is_worn = self.rack.worn.as_ref() == Some(&context.id);
+
+        div()
+            .id(("context", index))
+            .h(px(36.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .when(is_selected, |row| row.bg(c(SELECTED)))
+            .when(!is_selected, |row| row.hover(|style| style.bg(c(HOVER))))
+            // `listener` wraps a closure so it gets the view as its first argument.
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = Some(id.clone());
+                cx.notify();
+            }))
+            .child(square(10., 3., context.color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(context.name.clone()),
+            )
+            .when(is_worn, |row| {
+                row.child(
+                    div()
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(c(context.color))
+                        .text_color(c(ON_COLOR))
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("ON"),
+                )
+            })
+            // Only the first nine have a key.
+            .when(index < 9, |row| {
+                row.child(mono(format!("⌘{}", index + 1), 11.).text_color(c(MUTED)))
+            })
+    }
+
+    fn sidebar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+        let contexts = self
+            .rack
+            .contexts
+            .iter()
+            .enumerate()
+            .map(|(index, context)| self.context_row(index, context, cx))
+            .collect::<Vec<_>>();
+
+        let installed = self.rack.installed.iter().map(|tool| {
+            div()
+                .px(px(10.))
+                .py(px(2.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(dot(6., OK))
+                .child(
+                    mono(tool.executable.clone(), 12.)
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate(),
+                )
+                .children(
+                    tool.version
+                        .clone()
+                        .map(|version| mono(version, 12.).text_color(c(MUTED))),
+                )
+        });
+
+        div()
+            .w(px(SIDEBAR_WIDTH))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px(px(10.))
+            .py_4()
+            .border_r_1()
+            .border_color(c(DIVIDER))
+            .bg(c(CHROME))
+            .child(
+                div()
+                    .id("sidebar-lists")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_5()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(sidebar_label("Contexts"))
+                            .children(contexts),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(sidebar_label("Tools on PATH"))
+                            .when(self.rack.installed.is_empty(), |list| {
+                                list.child(
+                                    div()
+                                        .px(px(10.))
+                                        .text_size(px(12.))
+                                        .text_color(c(MUTED))
+                                        .child("None found."),
+                                )
+                            })
+                            .children(installed),
+                    ),
+            )
+            .child(self.doctor())
+    }
+
+    /// The card at the foot of the sidebar: what `hat doctor` can know without a shell.
+    fn doctor(&self) -> Div {
+        let warnings: Vec<&String> = self.error.iter().chain(&self.rack.warnings).collect();
+        let (color, title, body) = if warnings.is_empty() {
+            let count = self.rack.contexts.len();
+            let noun = if count == 1 { "context" } else { "contexts" };
+            (
+                OK,
+                "hat doctor · all good".to_owned(),
+                format!("{count} {noun} read."),
+            )
+        } else {
+            let noun = if warnings.len() == 1 {
+                "warning"
+            } else {
+                "warnings"
+            };
+            let mut lines: Vec<&str> = warnings.iter().take(3).map(|line| line.as_str()).collect();
+            let more = format!("and {} more", warnings.len().saturating_sub(3));
+            if warnings.len() > 3 {
+                lines.push(&more);
+            }
+            (
+                WARNING,
+                format!("hat doctor · {} {noun}", warnings.len()),
+                lines.join("\n"),
+            )
+        };
+
+        div()
+            .mx(px(4.))
+            .p_3()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .border_1()
+            .border_color(c(BORDER))
+            .rounded(px(8.))
+            .text_size(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(dot(8., color))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_color(c(MUTED))
+                    .line_height(relative(1.45))
+                    .child(body),
+            )
+    }
+
+    fn main(&self, window: &Window, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+        // The grids have no "as many columns as fit", so the view works the number out.
+        let width = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - 2. * MAIN_PADDING;
+        let columns = |minimum: f32| columns_that_fit(width, minimum);
+
+        let pane = div()
+            .id("main")
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .overflow_y_scroll()
+            .px(px(MAIN_PADDING))
+            .pt(px(28.))
+            .pb(px(MAIN_PADDING))
+            .flex()
+            .flex_col()
+            .gap_6();
+
+        match self.selected() {
+            Some(context) => {
+                let is_worn = self.rack.worn.as_ref() == Some(&context.id);
+                pane.child(context_header(context, is_worn, cx))
+                    .when(!context.tools.is_empty(), |pane| {
+                        pane.child(
+                            div()
+                                .grid()
+                                .grid_cols(columns(300.))
+                                .gap(px(GRID_GAP))
+                                .children(context.tools.iter().map(tool_card)),
+                        )
+                    })
+                    .child(environment(context, is_worn))
+            }
+            None => pane
+                .child(no_context_header())
+                .child(self.wear_cards(columns(240.), cx))
+                .child(
+                    panel()
+                        .p_4()
+                        .gap_3()
+                        .child(heading("hat has changed nothing"))
+                        .child(div().text_color(c(TEXT_SOFT)).line_height(relative(1.45)).child(
+                            "No context is worn for this machine. A shell still picks one from a \
+                             pin, a .hat.toml or its directory; every other shell uses your own \
+                             settings.",
+                        )),
+                ),
+        }
+    }
+
+    /// The "Wear a context" grid of the "No context" page.
+    fn wear_cards(&self, columns: u16, cx: &mut Context<'_, Self>) -> Div {
+        let section = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(heading("Wear a context"));
+        if self.rack.contexts.is_empty() {
+            return section.child(div().text_color(c(MUTED)).child(format!(
+                "No contexts yet. Create a file named <id>.toml in {} and come back to this window.",
+                self.rack.contexts_dir
+            )));
+        }
+
+        let cards = self
+            .rack
+            .contexts
+            .iter()
+            .enumerate()
+            .map(|(index, context)| {
+                let id = context.id.clone();
+                let tools: Vec<&str> = context
+                    .tools
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect();
+
+                div()
+                    .id(("wear", index))
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .border_1()
+                    .border_color(c(CARD_BORDER))
+                    .rounded(px(10.))
+                    .bg(c(CARD))
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(c(IDLE)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.wear(Some(id.clone()), cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(square(12., 3., context.color))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(context.name.clone()),
+                            )
+                            .when(index < 9, |row| {
+                                row.child(mono(format!("⌘{}", index + 1), 11.).text_color(c(MUTED)))
+                            }),
+                    )
+                    .child(mono(match_summary(context), 11.5).text_color(c(MUTED)))
+                    .child(
+                        mono(
+                            if tools.is_empty() {
+                                "no tools".to_owned()
+                            } else {
+                                tools.join(" · ")
+                            },
+                            11.5,
+                        )
+                        .text_color(c(TEXT_SOFT)),
+                    )
+            });
+
+        section.child(
+            div()
+                .grid()
+                .grid_cols(columns)
+                .gap(px(GRID_GAP))
+                .children(cards),
+        )
+    }
+}
+
+impl Render for RackView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Reload, _, cx| this.reload(cx)))
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_key_down(cx.listener(Self::key_down))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(c(WINDOW))
+            .text_color(c(TEXT))
+            .text_size(px(13.))
+            .child(self.titlebar())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    // Without a minimum of zero a flex child cannot be smaller than its content,
+                    // and the panes would grow past the window and never scroll.
+                    .min_h(px(0.))
+                    .child(self.sidebar(cx))
+                    .child(self.main(window, cx)),
+            )
+    }
+}
+
+/// How many columns of at least `minimum` pixels fit in `width`, between one and four.
+fn columns_that_fit(width: f32, minimum: f32) -> u16 {
+    let fit = ((width + GRID_GAP) / (minimum + GRID_GAP)).floor();
+    // The clamp makes the conversion exact.
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let columns = fit.clamp(1., 4.) as u16;
+    columns
+}
+
+/// How a shell comes to pick this context by itself.
+fn match_summary(context: &ContextCard) -> String {
+    if context.paths.is_empty() {
+        "no paths · worn or pinned by name".to_owned()
+    } else {
+        format!("paths {}", context.paths.join(", "))
+    }
+}
+
+/// The name, file and state of a context, with its buttons.
+fn context_header(context: &ContextCard, is_worn: bool, cx: &mut Context<'_, RackView>) -> Div {
+    let badge = if is_worn {
+        chip("Worn · focus context")
+            .bg(c(context.color))
+            .text_color(c(ON_COLOR))
+    } else {
+        chip("Not worn").bg(c(SELECTED)).text_color(c(TEXT_CHIP))
+    };
+    let file = context.file.clone();
+    let wear = (!is_worn).then(|| context.id.clone());
+    let wear_label: SharedString = if is_worn {
+        "Take off".into()
+    } else {
+        format!("Wear {}", context.id).into()
+    };
+
+    div()
+        .flex()
+        .items_start()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(square(14., 4., context.color))
+                        .child(title(context.name.clone()))
+                        .child(
+                            mono(context.file_name.clone(), 12.)
+                                .px_2()
+                                .py(px(3.))
+                                .border_1()
+                                .border_color(c(BORDER))
+                                .rounded(px(5.))
+                                .text_color(c(TEXT_CHIP)),
+                        )
+                        .child(badge),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .text_color(c(MUTED))
+                        .child(mono("why", 12.).text_color(c(TEXT_CHIP)))
+                        .child(mono(match_summary(context), 12.))
+                        .child(mono("·", 12.))
+                        .child(mono(format!("fingerprint {}", context.fingerprint), 12.)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .gap_2()
+                .child(
+                    button("edit", "Edit TOML")
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&file))),
+                )
+                .child(
+                    primary_button("wear", wear_label, context.color)
+                        .on_click(cx.listener(move |this, _, _, cx| this.wear(wear.clone(), cx))),
+                ),
+        )
+}
+
+fn no_context_header() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .size(px(14.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(c(MUTED)),
+                )
+                .child(title("No context"))
+                .child(
+                    chip("Nothing worn")
+                        .bg(c(SELECTED))
+                        .text_color(c(TEXT_CHIP)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .text_color(c(MUTED))
+                .child(mono("why", 12.).text_color(c(TEXT_CHIP)))
+                .child(mono(
+                    "no context worn · shells still pick one from their directory or .hat.toml",
+                    12.,
+                )),
+        )
+}
+
+/// One `[tools.<name>]` section: whether its executable is installed, then its settings.
+fn tool_card(tool: &ToolCard) -> Div {
+    let (status, color) = if tool.location.is_some() {
+        ("installed", OK)
+    } else {
+        ("missing", WARNING)
+    };
+    let glyph: String = tool.name.chars().take(4).collect();
+    let foot = tool
+        .location
+        .clone()
+        .unwrap_or_else(|| format!("{} is not on PATH", tool.executable));
+
+    let rows = tool.settings.iter().map(|(key, value)| {
+        div()
+            .flex()
+            .gap(px(10.))
+            .child(
+                mono(key.clone(), 11.5)
+                    .w(px(128.))
+                    .flex_shrink_0()
+                    .truncate()
+                    .text_color(c(MUTED)),
+            )
+            .child(mono(value.clone(), 11.5).flex_1().min_w(px(0.)).truncate())
+    });
+
+    div()
+        .p_4()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .border_1()
+        .border_color(c(CARD_BORDER))
+        .rounded(px(10.))
+        .bg(c(CARD))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    mono(glyph, 11.)
+                        .w(px(38.))
+                        .h(px(30.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(c(GLYPH_BORDER))
+                        .bg(c(GLYPH)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tool.name.clone()),
+                        )
+                        .child(mono(tool.executable.clone(), 11.).text_color(c(MUTED))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(color))
+                        .child(dot(6., color))
+                        .child(status),
+                ),
+        )
+        .when(tool.settings.is_empty(), |card| {
+            card.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(c(MUTED))
+                    .child("No settings."),
+            )
+        })
+        .child(div().flex().flex_col().gap_1().children(rows))
+        .child(div().flex_1())
+        .child(
+            mono(foot, 11.)
+                .pt(px(10.))
+                .border_t_1()
+                .border_color(c(DIVIDER))
+                .truncate()
+                .text_color(c(MUTED)),
+        )
+}
+
+/// The variables the context's `[env]` section sets. What its tools add is only known to a
+/// shell, after it has run them.
+fn environment(context: &ContextCard, is_worn: bool) -> Div {
+    let count = context.env.len();
+    let noun = if count == 1 { "variable" } else { "variables" };
+    let heading_text = if is_worn {
+        format!("Environment · {count} {noun} set")
+    } else {
+        format!("Environment · would set {count} {noun}")
+    };
+
+    let cell =
+        |text: String, share: f32| mono(text, 12.).w(relative(share)).min_w(px(0.)).truncate();
+    let header = table_row()
+        .text_color(c(MUTED))
+        .child(cell("Variable".to_owned(), 0.3))
+        .child(cell("Value".to_owned(), 0.5))
+        .child(cell("Set by".to_owned(), 0.2));
+    let rows = context.env.iter().map(|(name, value)| {
+        table_row()
+            .border_t_1()
+            .border_color(c(CARD_BORDER))
+            .child(cell(name.clone(), 0.3).font_weight(FontWeight::MEDIUM))
+            .child(cell(value.clone(), 0.5).text_color(c(TEXT_SOFT)))
+            .child(cell("env".to_owned(), 0.2).text_color(c(context.color)))
+    });
+
+    panel()
+        .child(
+            div()
+                .px(px(14.))
+                .py_3()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .border_b_1()
+                .border_color(c(CARD_BORDER))
+                .child(heading(heading_text))
+                .child(div().text_size(px(12.)).text_color(c(MUTED)).child(
+                    "Leaving restores the previous value only where the variable still equals what hat set.",
+                )),
+        )
+        .child(header)
+        .children(rows)
+        .when(context.env.is_empty(), |panel| {
+            panel.child(
+                table_row()
+                    .border_t_1()
+                    .border_color(c(CARD_BORDER))
+                    .text_size(px(12.))
+                    .text_color(c(MUTED))
+                    .child("This context's [env] section sets no variables."),
+            )
+        })
+}
+
+fn table_row() -> Div {
+    div().px(px(14.)).py(px(9.)).flex().gap_3()
+}
+
+/// A bordered block the width of the pane.
+fn panel() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(c(CARD_BORDER))
+        .rounded(px(10.))
+        .bg(c(PANEL))
+        .overflow_hidden()
+}
+
+fn title(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(28.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+fn heading(text: impl Into<SharedString>) -> Div {
+    div().font_weight(FontWeight::SEMIBOLD).child(text.into())
+}
+
+fn sidebar_label(text: &str) -> Div {
+    div()
+        .px(px(10.))
+        .pb_2()
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c(MUTED))
+        .child(text.to_uppercase())
+}
+
+/// A small rounded label, such as "Not worn".
+fn chip(text: &'static str) -> Div {
+    div()
+        .px_2()
+        .py(px(3.))
+        .rounded(px(5.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text)
+}
+
+/// Text in the monospace font.
+fn mono(text: impl Into<SharedString>, size: f32) -> Div {
+    div()
+        .font_family(MONO)
+        .text_size(px(size))
+        .child(text.into())
+}
+
+/// The colored square that stands for a context.
+fn square(size: f32, radius: f32, color: u32) -> Div {
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded(px(radius))
+        .bg(c(color))
+}
+
+fn dot(size: f32, color: u32) -> Div {
+    square(size, size / 2., color)
+}
+
+/// A button is a `div` that looks like one. It needs an id to receive clicks.
+fn button(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
+    button_shape(id, text)
+        .border_color(c(BORDER))
+        .bg(c(BUTTON))
+        .hover(|style| style.bg(c(HOVER)))
+}
+
+/// The button that wears a context, in the context's color.
+fn primary_button(id: &'static str, text: impl Into<SharedString>, color: u32) -> Stateful<Div> {
+    button_shape(id, text)
+        .px_4()
+        .border_color(c(color))
+        .bg(c(color))
+        .text_color(c(ON_COLOR))
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(|style| style.opacity(0.9))
+}
+
+/// What every button shares. The colors and the hover style are left to the caller, because
+/// gpui accepts only one hover style per element and panics on a second.
+fn button_shape(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(34.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .border_1()
+        .cursor_pointer()
+        .child(text.into())
+}

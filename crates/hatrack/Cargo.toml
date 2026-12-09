@@ -1,0 +1,18 @@
+[package]
+name = "hatrack"
+description = "The desktop app for hat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+publish = false
+
+[dependencies]
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+hat = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
