@@ -1,16 +1,18 @@
-//! The tool contract: finding `hat-<name>`, and the JSON it reads and writes.
+//! The tool contract: finding `hat-<name>`, running it, and merging what tools return.
 //!
 //! This module is a future `hat_runner` crate. It must not import clap, `context` or `shell`.
-//!
-//! Running tools is not implemented yet: spawning with the time limit, merging the deltas and
-//! reporting conflicts all wait for the hook, which is the only caller.
 
 use std::collections::BTreeMap;
 use std::env;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
+use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 
 /// The `version` field of the input. It changes only for a breaking change.
@@ -69,4 +71,138 @@ pub fn find_executable(tool: &str) -> Option<PathBuf> {
                 .metadata()
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
+}
+
+/// Runs `<exe> activate` and parses the environment delta it prints.
+///
+/// `input` is JSON, not [`Input`], because the caller keeps the exact value to replay for
+/// [`deactivate`].
+pub fn activate(exe: &Path, input: &serde_json::Value) -> Result<Output> {
+    let stdout = run(exe, "activate", input)?;
+    serde_json::from_slice(&stdout)
+        .with_context(|| format!("{} activate did not print valid JSON", display_name(exe)))
+}
+
+/// Runs `<exe> deactivate` with the input its `activate` got. Its output is ignored.
+pub fn deactivate(exe: &Path, input: &serde_json::Value) -> Result<()> {
+    run(exe, "deactivate", input).map(drop)
+}
+
+/// Runs one call of the contract and returns the tool's stdout.
+///
+/// Stdout is always a pipe. `hat export` prints code that the shell evaluates, so a tool that
+/// wrote to hat's own stdout would be running shell code. Stderr is inherited, which is how the
+/// user sees a tool's error messages.
+fn run(exe: &Path, call: &str, input: &serde_json::Value) -> Result<Vec<u8>> {
+    let name = display_name(exe);
+    let deadline = Instant::now() + TIME_LIMIT;
+
+    let mut child = Command::new(exe)
+        .arg(call)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .with_context(|| format!("failed to start {}", exe.display()))?;
+
+    // The input is far smaller than a pipe buffer, so this write cannot block. A tool that
+    // exits without reading stdin closes the pipe; that is its choice, so the error is ignored.
+    // Dropping the handle at the end of the block closes stdin, which the tool sees as EOF.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.to_string().as_bytes());
+    }
+
+    // std has no "wait with a timeout", so a thread drains stdout while this one polls for
+    // exit. Draining matters by itself: a tool that fills the pipe would otherwise block forever.
+    let mut pipe = child.stdout.take().expect("stdout was piped");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut stdout = Vec::new();
+        let _ = pipe.read_to_end(&mut stdout);
+        let _ = sender.send(stdout);
+    });
+
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!(
+                "{name} {call} did not finish in {} seconds",
+                TIME_LIMIT.as_secs()
+            );
+        }
+        thread::sleep(Duration::from_millis(1));
+    };
+
+    if !status.success() {
+        bail!("{name} {call} failed ({status})");
+    }
+
+    // The tool has exited, so its stdout is normally at EOF already. It is not if the tool left
+    // a background process holding the pipe open, and that must not hang the prompt.
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    receiver.recv_timeout(remaining).map_err(|_| {
+        anyhow::anyhow!("{name} {call} exited but something it started still holds its stdout")
+    })
+}
+
+fn display_name(exe: &Path) -> String {
+    exe.file_name()
+        .unwrap_or(exe.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// One variable after merging: set to `value`, or unset when `value` is `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merged {
+    pub name: String,
+    pub value: Option<String>,
+    /// The source that asked for it. For a value two sources agree on, the first one.
+    pub by: String,
+}
+
+/// Merges deltas into one change per variable, in the order the variables first appear.
+///
+/// Each delta comes with the name of its source, which is only used for attribution and in
+/// error messages. Two sources may ask for the same value; asking for different ones is an error
+/// that names both.
+pub fn merge(deltas: Vec<(String, EnvDelta)>) -> Result<Vec<Merged>> {
+    let mut merged: Vec<Merged> = Vec::new();
+
+    for (source, delta) in deltas {
+        let sets = delta
+            .set
+            .into_iter()
+            .map(|(name, value)| (name, Some(value)));
+        let unsets = delta.unset.into_iter().map(|name| (name, None));
+
+        for (name, value) in sets.chain(unsets) {
+            match merged.iter().find(|existing| existing.name == name) {
+                None => merged.push(Merged {
+                    name,
+                    value,
+                    by: source.clone(),
+                }),
+                Some(existing) if existing.value == value => {}
+                Some(existing) => bail!(
+                    "[{}] and [{source}] disagree about {name}: {} and {}",
+                    existing.by,
+                    describe(existing.value.as_deref()),
+                    describe(value.as_deref()),
+                ),
+            }
+        }
+    }
+    Ok(merged)
+}
+
+fn describe(value: Option<&str>) -> String {
+    match value {
+        Some(value) => format!("`{value}`"),
+        None => "unset".to_owned(),
+    }
 }

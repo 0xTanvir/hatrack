@@ -108,6 +108,46 @@ Rules:
 - **`hat`, `hat why` and `hat ls` take `--json`.** Scripts and any later GUI parse that output, never the human-readable one.
 - **Exit codes are stable.** 0 is success, 1 is failure and 2 is a usage error.
 
+## Shell hook
+
+`hat hook zsh` prints a `hat` shell function and a hook function. Both evaluate what one hidden command prints: `hat export <shell> [wear <id> | off]`. The hook function runs it with no action before every prompt and after every `cd`; the `hat` function runs it for `wear` and `off` and passes every other subcommand to the binary.
+
+Everything `hat` remembers about a shell is in that shell's environment, in `__HAT_STATE`, as JSON:
+
+```json
+{
+  "v": 1,
+  "context": {"id": "acme", "fingerprint": "f590abcb7317d6ca"},
+  "tools": [{"name": "git", "input": {"version": 1, "context": {"id": "acme", "name": "Acme Corp"}, "config": {}, "state_dir": "…", "cwd": "…"}}],
+  "vars": {
+    "AWS_PROFILE": {"by": "env", "set": "acme-dev", "prev": null},
+    "GIT_CONFIG_GLOBAL": {"by": "tools.git", "set": "/…/gitconfig", "prev": "/old/value"}
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `context` | The context this shell is in and a hash of its file when it was applied. Absent when there is no context. |
+| `error` | Why applying `context` failed. When present, nothing from the context is applied. |
+| `reported` | A hash of the problems the hook last printed. |
+| `tools` | The tools that were activated, with the input each got, so `deactivate` gets the same JSON. |
+| `vars` | Every variable `hat` changed. `by` is the context file section that asked, `set` is the value `hat` wrote and `prev` is the value before. `null` means unset. |
+
+Rules:
+
+- **Stdout of `hat export` is only shell code.** Messages go to stderr, including clap's help. The code is written once, at the end, so a failure before that leaves the shell as it was.
+- **The prompt hook is lazy.** If the resolved context and its fingerprint match the state, it prints nothing and runs no tools.
+- **`hat wear` and `hat off` always re-apply.** That is how to retry a context after fixing a tool.
+- **Leaving restores `prev` only where the variable still equals `set`.** A variable changed by hand is left alone, with a warning.
+- **Switching contexts is one diff.** A variable both contexts set keeps the `prev` from before either.
+- **The shell follows the context files.** A context that cannot be applied, an unknown pin and an unknown `.hat.toml` id all leave the shell with no context variables and a message.
+- **Problems are reported once.** The hook prints an invalid context file or a failed resolution when it first sees it, and again only if it changes. One invalid file does not stop the others from working.
+- **`[env]` and tools merge as equals.** Two sources may ask for the same value. Different values fail the context, and the tools already activated are deactivated.
+- **`hat` does all quoting.** Variable names from `[env]` and from tools are validated, and names starting with `HAT_` or `__HAT_` are refused.
+- **A missing or failing tool is skipped with a warning.** The rest of the context is applied.
+- **The pin stays in `HAT_CONTEXT`,** apart from the state.
+
 ## Tool contract
 
 A tool is any executable named `hat-<name>` on `PATH`. `hat` runs it only when the context being applied has a `[tools.<name>]` section. There is no manifest, no registration and no long-lived process.

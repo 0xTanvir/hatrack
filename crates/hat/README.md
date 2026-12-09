@@ -10,10 +10,10 @@ what it does and the [spec](../../docs/spec/context-schema-and-tool-contract.md)
 | `src/main.rs` | Parses arguments, calls `hat::run` and maps the result to an exit code |
 | `src/lib.rs` | `run` and the `ExitStatus` codes |
 | `src/args.rs` | clap definitions only |
-| `src/commands.rs`, `src/commands/` | One file per subcommand; they only wire the modules below to the printer |
+| `src/commands.rs`, `src/commands/` | One file per subcommand; they only wire the modules below to the printer. `export.rs` is the hidden command the hook calls |
 | `src/context.rs` | Context file schema, parsing and the resolution order |
-| `src/shell.rs` | Hook scripts and export rendering per shell |
-| `src/tools.rs` | Finding `hat-<name>` and the JSON contract types |
+| `src/shell.rs` | The hook script, the per-shell state, and the pure `plan` and `render` |
+| `src/tools.rs` | Finding and running `hat-<name>`, and merging what tools return |
 | `src/printer.rs` | Human and `--json` output |
 
 `context.rs`, `shell.rs` and `tools.rs` do not import clap or each other, so each can become its

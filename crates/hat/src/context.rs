@@ -3,6 +3,7 @@
 //! This module is a future `hat_context` crate. It must not import clap, `shell` or `tools`.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::{env, fmt, fs, io};
 
@@ -72,11 +73,21 @@ pub struct Context {
     pub paths: Vec<PathBuf>,
     /// `[env]` with `~` and `{state_dir}` expanded.
     pub env: BTreeMap<String, String>,
-    /// The `[tools.<name>]` tables in file order, exactly as written. `hat` does not read them.
-    pub tools: toml::Table,
+    /// The `[tools.<name>]` sections in file order, which is the order the tools run in.
+    pub tools: Vec<ToolSection>,
     /// The file this context was loaded from.
     pub file: PathBuf,
     pub state_dir: PathBuf,
+    /// Changes whenever the file's text changes. The hook uses it to notice an edit.
+    pub fingerprint: String,
+}
+
+/// One `[tools.<name>]` section. `hat` does not interpret `config`; it only expands `~` and
+/// `{state_dir}` in its strings and hands it to `hat-<name>` as JSON.
+#[derive(Debug, Clone)]
+pub struct ToolSection {
+    pub name: String,
+    pub config: serde_json::Value,
 }
 
 // The structs below are the TOML shape of a context file. `deny_unknown_fields` makes a
@@ -165,14 +176,29 @@ impl Context {
             .map(|(key, value)| (key, expand(&value, &dirs.home, &state_dir)))
             .collect();
 
+        let mut tools = Vec::with_capacity(raw.tools.len());
+        for (name, section) in raw.tools {
+            if !is_valid_tool_name(&name) {
+                bail!(
+                    "tool name `{name}` in `[tools.{name}]` may only contain a-z, 0-9, `-` and `_`"
+                );
+            }
+            if !section.is_table() {
+                bail!("`tools.{name}` must be a table, written as `[tools.{name}]`");
+            }
+            let config = to_json(section, &dirs.home, &state_dir);
+            tools.push(ToolSection { name, config });
+        }
+
         Ok(Self {
             id,
             name,
             paths,
             env,
-            tools: raw.tools,
+            tools,
             file: file.to_path_buf(),
             state_dir,
+            fingerprint: fingerprint(text),
         })
     }
 }
@@ -182,6 +208,48 @@ fn is_valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn is_valid_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// A short hash of `text`. It only has to differ when the text differs, so the standard
+/// library's hasher is enough. Its algorithm may change between Rust releases; the cost of that
+/// is one extra re-apply after an upgrade.
+pub fn fingerprint(text: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(text.as_bytes());
+    format!("{:016x}", hasher.finish())
+}
+
+/// Converts a TOML value to JSON and expands `~` and `{state_dir}` in every string.
+fn to_json(value: toml::Value, home: &Path, state_dir: &Path) -> serde_json::Value {
+    use serde_json::Value as Json;
+    match value {
+        toml::Value::String(text) => Json::String(expand(&text, home, state_dir)),
+        toml::Value::Integer(number) => Json::from(number),
+        // JSON has no NaN or infinity; `from` turns those into null.
+        toml::Value::Float(number) => Json::from(number),
+        toml::Value::Boolean(flag) => Json::Bool(flag),
+        // JSON has no date type either, so a date travels as its TOML text.
+        toml::Value::Datetime(date) => Json::String(date.to_string()),
+        toml::Value::Array(items) => Json::Array(
+            items
+                .into_iter()
+                .map(|item| to_json(item, home, state_dir))
+                .collect(),
+        ),
+        toml::Value::Table(table) => Json::Object(
+            table
+                .into_iter()
+                .map(|(key, item)| (key, to_json(item, home, state_dir)))
+                .collect(),
+        ),
+    }
 }
 
 /// Expands a leading `~` and every `{state_dir}` placeholder.
@@ -222,12 +290,26 @@ pub fn context_files(dirs: &Dirs) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Loads every context, sorted by id. The first invalid file is an error.
-pub fn load_all(dirs: &Dirs) -> Result<Vec<Context>> {
-    context_files(dirs)?
-        .iter()
-        .map(|file| Context::load(file, dirs))
-        .collect()
+/// The result of [`load_all`]: the contexts that are valid and the files that are not.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    /// Sorted by id.
+    pub contexts: Vec<Context>,
+    /// One error per file that could not be loaded.
+    pub errors: Vec<anyhow::Error>,
+}
+
+/// Loads every context file. One invalid file does not hide the others: the hook runs on every
+/// prompt and has to keep working while a file is being edited.
+pub fn load_all(dirs: &Dirs) -> Result<Loaded> {
+    let mut loaded = Loaded::default();
+    for file in context_files(dirs)? {
+        match Context::load(&file, dirs) {
+            Ok(context) => loaded.contexts.push(context),
+            Err(err) => loaded.errors.push(err),
+        }
+    }
+    Ok(loaded)
 }
 
 /// Which resolution rule picked a context.
@@ -289,7 +371,8 @@ pub fn resolve<'a>(
     longest_prefix(contexts, cwd)
 }
 
-fn find<'a>(contexts: &'a [Context], id: &str) -> Option<&'a Context> {
+/// Looks a context up by id.
+pub fn find<'a>(contexts: &'a [Context], id: &str) -> Option<&'a Context> {
     contexts.iter().find(|context| context.id == id)
 }
 
