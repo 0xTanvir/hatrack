@@ -1,0 +1,249 @@
+# Hatrack: Context Schema and Tool Contract (Draft v0.2)
+
+Dec 2, 2026 · @0xTanvir
+
+## Overview
+
+This spec describes the first build of `hat`: one binary that switches a shell between company contexts, plus a small contract that lets separate tools react to the switch. Everything larger is listed under Deferred until needed. The repository is `hatrack`; the binary is `hat`.
+
+Design principles:
+
+- **Context is the only shared concept.** Tools know nothing about each other, only about the context they are asked to apply.
+- **Tools are standalone executables.** Each can be written in any language, live in its own repository and work without `hat` installed.
+- **`hat` holds no tool logic.** It resolves the context, runs the tools that context names and merges what they return.
+- **Tools return environment changes; only `hat` touches the shell.** That is what makes leaving a context clean.
+- **Config is declarative.** Context files are TOML and can live in a git repo.
+- **Structure is added when a real need forces it.** The Deferred section records what was left out and what would bring it back.
+
+## Concepts
+
+| Term | Meaning |
+| --- | --- |
+| Context | A named working environment, usually one company or client. Defined by one TOML file. |
+| `hat` | The core binary and CLI. Resolves which context applies, runs tools, and merges their results. |
+| Tool | An executable named `hat-<name>` that applies one concern, such as git identity, for a context. |
+| Hook | A shell function installed by `hat hook`. It lets `hat` change the current shell's environment. |
+
+Each shell has at most one context. Two shells can be in two contexts at once.
+
+## Context schema
+
+One file per context, at `~/.config/hat/contexts/<id>.toml`. `hat` owns every section except `[tools.*]`, which it passes to the named tool unread.
+
+```toml
+schema = 1
+
+[context]
+id = "acme"                 # [a-z0-9-], unique; used in paths
+name = "Acme Corp"
+
+[match]
+# Directories that auto-select this context. Longest prefix wins.
+paths = ["~/work/acme"]
+
+[env]
+# Plain variables exported into the shell.
+AWS_PROFILE = "acme-dev"
+KUBECONFIG = "~/.kube/acme.yaml"
+CLAUDE_CONFIG_DIR = "{state_dir}/claude"
+
+[tools.git]
+user_name = "Your Name"
+user_email = "you@acme.com"
+ssh_key = "~/.ssh/acme_ed25519"
+```
+
+| Section | Rules |
+| --- | --- |
+| `schema` | Required integer. `hat` refuses versions it does not know. |
+| `[context]` | `id` and `name` required. |
+| `[match]` | `paths` are absolute or `~`-relative. Overlap between contexts is resolved by longest prefix. |
+| `[env]` | String values. Supports `~` and the placeholder `{state_dir}`. |
+| `[tools.<name>]` | Opaque to `hat`. Passed as is to the executable `hat-<name>`. |
+
+Unknown top-level keys are an error, so typos fail loudly. A `[tools.<name>]` section with no `hat-<name>` on `PATH` is a warning, so one set of context files works across machines.
+
+Context files hold no secret values in this version. Tokens stay where they already live, such as a per-context config directory under `{state_dir}`.
+
+## File layout and resolution
+
+Config can live in git; state stays local.
+
+```
+~/.config/hat/
+  contexts/
+    acme.toml
+    globex.toml
+~/.local/state/hat/
+  contexts/acme/           # {state_dir}: per-context files, such as isolated config dirs
+```
+
+A shell's context is the first match in this order:
+
+1. `HAT_CONTEXT` in the environment, set by `hat wear <id>`, which pins that shell.
+2. A `.hat.toml` file in the current directory or an ancestor, containing only `context = "<id>"`.
+3. The longest `[match].paths` prefix of the current directory.
+4. No context; the hook restores the original environment.
+
+The hook resolves the context on every prompt, which is only a path comparison. Tools run only when the resolved context changes.
+
+## Command line
+
+`hat` with no arguments prints the current context; every action is a subcommand.
+
+| Command | What it does |
+| --- | --- |
+| `hat` | Shows the current context and, in one line, why it applies. |
+| `hat wear <id>` | Pins this shell to a context. |
+| `hat off` | Removes the pin. The shell returns to directory-based resolution. |
+| `hat why` | Explains which resolution rule picked the context and which tool set each variable. |
+| `hat ls` | Lists contexts and marks the current one. |
+| `hat doctor` | Checks that the hook is installed, context files parse, and each `[tools.*]` section has its executable. |
+| `hat hook <shell>` | Prints the shell integration, loaded with `eval "$(hat hook zsh)"`. |
+| `hat completions <shell>` | Prints a completion script. |
+
+Rules:
+
+- **`hat wear` and `hat off` work through the hook.** A child process cannot change its parent shell's environment, so the hook defines a `hat` shell function that evaluates what the binary prints. Without the hook, both commands print how to install it.
+- **`hat`, `hat why` and `hat ls` take `--json`.** Scripts and any later GUI parse that output, never the human-readable one.
+- **Exit codes are stable.** 0 is success, 1 is failure and 2 is a usage error.
+
+## Tool contract
+
+A tool is any executable named `hat-<name>` on `PATH`. `hat` runs it only when the context being applied has a `[tools.<name>]` section. There is no manifest, no registration and no long-lived process.
+
+| Call | When | Input and output |
+| --- | --- | --- |
+| `hat-<name> activate` | A context with that section is applied. | JSON on stdin; an environment delta as JSON on stdout. |
+| `hat-<name> deactivate` | The shell leaves that context. | The same JSON on stdin; no output required. |
+
+Input on stdin:
+
+```json
+{
+  "version": 1,
+  "context": {"id": "acme", "name": "Acme Corp"},
+  "config": {
+    "user_name": "Your Name",
+    "user_email": "you@acme.com",
+    "ssh_key": "/home/you/.ssh/acme_ed25519"
+  },
+  "state_dir": "/home/you/.local/state/hat/contexts/acme",
+  "cwd": "/home/you/work/acme/api"
+}
+```
+
+Output on stdout from `activate`:
+
+```json
+{
+  "env": {
+    "set": {"GIT_CONFIG_GLOBAL": "/home/you/.local/state/hat/contexts/acme/gitconfig"},
+    "unset": []
+  },
+  "summary": "git identity you@acme.com"
+}
+```
+
+Rules:
+
+- **Return environment changes, never apply them.** `hat` exports them through the hook and reverts them when the shell leaves the context.
+- **Exit 0 means success.** On any other exit code `hat` shows the tool's stderr, applies the remaining tools and reports which one failed.
+- **Activation is idempotent.** Activating the same context twice leaves the same state.
+- **`deactivate` undoes side effects only.** A tool with none, such as one that only sets variables, can do nothing and exit 0.
+- **Paths in `config` arrive expanded.** `hat` resolves `~` and `{state_dir}` first.
+- **Unknown fields are ignored on both sides.** `version` changes only for a breaking change.
+- **Tools run in the order their sections appear** in the context file, each with a 5-second limit.
+- **Conflicts fail loudly.** If two tools set the same variable to different values, `hat` stops and names both.
+- **Every other subcommand belongs to the tool.** `hat-git check-remote` is run directly, not through `hat`.
+
+## Example: hat-git
+
+`hat-git` lives in its own repository and never edits `~/.gitconfig`. It writes a per-context git config file and tells `hat` to point git at it.
+
+1. You run `hat wear acme`, or `cd` into `~/work/acme`.
+2. `hat` finds `[tools.git]` in `acme.toml` and runs `hat-git activate` with that section as `config`.
+3. `hat-git` writes `{state_dir}/gitconfig` with `user.name`, `user.email` and `core.sshCommand` for the Acme key. The file starts by including your normal `~/.gitconfig`, so aliases and other settings still apply.
+4. `hat-git` prints an environment delta that sets `GIT_CONFIG_GLOBAL` to that file.
+5. `hat` exports the variable through the hook. Every git command in that shell now uses the Acme identity.
+6. On `hat off`, or a switch to another context, `hat` unsets the variable. `hat-git deactivate` has nothing to undo.
+
+Without `hat`, the same binary still works: pipe it the JSON by hand, or use its own subcommands.
+
+## Security model
+
+Tools run as trusted code with your full privileges; the contract is an agreement, not a sandbox.
+
+- **Only tools you named are run.** `hat` executes `hat-<name>` only when a context file you wrote has a `[tools.<name>]` section.
+- **Repository files are untrusted.** A `.hat.toml` in a cloned repo may only name an existing context id. It cannot define variables, commands or tools.
+- **Context files hold no secrets.** That keeps them safe to commit and share between machines.
+- **Isolation is by environment and config directory.** A process that ignores those variables can still read another context's files. Strict separation needs a container, VM or separate OS user.
+
+## Repository layout
+
+The `hatrack` repository starts as a Cargo workspace with one crate. It keeps ruff's conventions for a CLI crate and leaves the multi-crate split for later.
+
+```
+hatrack/
+  crates/
+    hat/
+      resources/test/fixtures/ # sample context files and fake tools for tests
+      src/
+        commands/              # one file per subcommand
+          wear.rs
+          off.rs
+          why.rs
+          ls.rs
+          doctor.rs
+          hook.rs
+        args.rs                # clap definitions only
+        commands.rs            # declares the commands/ submodules
+        context.rs             # schema types, parsing, resolution order
+        lib.rs                 # pub fn run(args) -> Result<ExitStatus>
+        main.rs                # parse args, call hat::run, map to an exit code
+        printer.rs             # human and --json output
+        shell.rs               # hook scripts and export rendering per shell
+        tools.rs               # finds and runs hat-<name>, merges env deltas
+      tests/
+        cli/                   # one test binary, split into modules
+          snapshots/
+          main.rs
+          wear.rs
+          why.rs
+      Cargo.toml
+      README.md
+  docs/spec/                   # this document, versioned with the code
+  Cargo.toml                   # [workspace] members = ["crates/*"]
+  rust-toolchain.toml          # pinned toolchain
+  rustfmt.toml
+```
+
+Rules:
+
+- **`main.rs` stays thin.** It parses arguments, calls `hat::run` and maps the result to an exit code, so integration tests call the library directly.
+- **One concept per file.** Arguments go in `args.rs` and each subcommand in `commands/<name>.rs`.
+- **Command modules only wire things together.** Logic lives in `context.rs`, `shell.rs` and `tools.rs`, and none of those imports clap.
+- **Those three modules are future crates.** Keeping them independent of each other's internals makes the later move to `hat_context`, `hat_shell` and `hat_runner` mechanical.
+- **Modules use `foo.rs` plus `foo/`, not `foo/mod.rs`.**
+- **The workspace owns shared settings.** Dependency versions and lints live in the root `Cargo.toml` even with one crate.
+- **Tests follow one pattern.** Unit tests sit at the bottom of the file they test, insta snapshots sit next to the file that makes them, fixtures go in `resources/test/fixtures/`, and CLI tests form one binary.
+- **Tools live in their own repositories,** in whatever language suits them.
+
+## Deferred until needed
+
+Each item was in the earlier draft and is left out of the first build. The right column says what would bring it back.
+
+| Deferred | Add it when |
+| --- | --- |
+| Split into `hat_*` crates | A second binary needs one of the modules, or compile times hurt. |
+| `hat_protocol` crate and a JSON Schema for the contract | A second Rust tool wants to share the input and output types. |
+| JSON-RPC with long-lived tool processes | A tool needs progress reporting, status polling or to call back into `hat`. |
+| Tool manifest, `hat tool add`, binary hash pinning | People other than you install tools. |
+| Separate session and focus contexts, `hat focus` | The timer or Docker tool needs one machine-wide context while shells differ. |
+| Secret references such as keychain and 1Password | A context needs a token that cannot live in a per-context config directory. |
+| `extends` between context files | Two contexts share enough settings that copying hurts. |
+| Tool ordering, required tools, a degraded exit code | Two tools depend on each other. |
+| Per-tool `status` and `doctor` | A prompt segment or GUI wants to show tool state. |
+| `hat exec`, `hat new`, `hat edit`, `hat migrate` | Scripts need one-off runs, or `schema = 2` exists. |
+| Cache of the merged environment | Measured prompt delay from the hook exceeds 10 ms. |
+| TUI, GUI, MCP server, Windows support | The CLI is in daily use. |
