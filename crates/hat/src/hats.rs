@@ -1,15 +1,16 @@
-//! Hat files: schema types, parsing and the resolution order.
+//! Hat files: schema types, parsing, writing them, and the resolution order.
 //!
 //! This module is a future `hat_hats` crate. It must not import clap, `shell` or `tools`.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::{env, fmt, fs, io};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
+use toml_edit::{DocumentMut, Item, Table};
 
 /// The only `schema` value this build understands.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -247,7 +248,7 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn is_valid_tool_name(name: &str) -> bool {
+pub fn is_valid_tool_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
@@ -305,10 +306,47 @@ pub fn expand_tilde(value: &str, home: &Path) -> String {
     }
 }
 
+/// Writes a path the way a hat file keeps it, for `[match].paths` and a tool's path settings.
+///
+/// A path in the home directory starts with `~`, so the file also works on a machine whose
+/// home is elsewhere: the shell has expanded the `~` that was typed. A relative path is taken
+/// from `cwd`, with `.` and `..` worked out here, since the path need not exist yet.
+pub fn path_for_file(typed: &str, cwd: &Path, home: &Path) -> String {
+    // A `~` that reaches here was quoted, or came after `=`. The parser expands it.
+    if typed.starts_with('~') {
+        return typed.to_owned();
+    }
+
+    let mut path = PathBuf::new();
+    // `join` keeps an absolute `typed` as it is.
+    for component in cwd.join(typed).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                path.pop();
+            }
+            other => path.push(other),
+        }
+    }
+
+    // With `/` as home, every path would start with `~`.
+    match path.strip_prefix(home) {
+        Ok(rest) if home.parent().is_some() => {
+            if rest.as_os_str().is_empty() {
+                "~".to_owned()
+            } else {
+                format!("~/{}", rest.display())
+            }
+        }
+        _ => path.display().to_string(),
+    }
+}
+
 /// A hat that is not a file yet. The Hatrack app fills one in from its "New hat" form, and
 /// `hat new` from its arguments.
 ///
-/// A draft has no `[tools.*]` sections: a tool's settings are added to the file afterwards.
+/// A draft has no `[tools.*]` sections: a tool's settings are added to the file afterwards,
+/// with [`HatEdit`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Draft {
     pub id: String,
@@ -461,6 +499,230 @@ pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Hat> {
     file.write_all(draft.to_toml().as_bytes())
         .with_context(|| format!("failed to write {}", hat.file.display()))?;
     Ok(hat)
+}
+
+/// The values `hat` can write into a tool's section. A path is a `String` here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingValue {
+    String(String),
+    Bool(bool),
+    Integer(i64),
+    List(Vec<String>),
+}
+
+impl SettingValue {
+    fn to_toml(&self) -> toml_edit::Value {
+        match self {
+            Self::String(text) => text.as_str().into(),
+            Self::Bool(flag) => (*flag).into(),
+            Self::Integer(number) => (*number).into(),
+            Self::List(items) => {
+                toml_edit::Value::Array(items.iter().map(String::as_str).collect())
+            }
+        }
+    }
+}
+
+/// Changes a hat file's `[tools.<name>]` sections and keeps the rest as written, comments
+/// included.
+#[derive(Debug, Clone)]
+pub struct HatEdit {
+    hat: Hat,
+    doc: DocumentMut,
+}
+
+impl HatEdit {
+    /// Refuses a file that does not load: checking the result could not tell an old mistake
+    /// from a new one.
+    pub fn open(dirs: &Dirs, id: &str) -> Result<Self> {
+        if !is_valid_id(id) {
+            bail!("`{id}` is not a hat id; an id only contains a-z, 0-9 and `-`");
+        }
+        let file = dirs.hats_dir().join(format!("{id}.toml"));
+        let text = match fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                bail!("unknown hat `{id}`; `hat ls` lists the hats");
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("failed to read {}", file.display()));
+            }
+        };
+        let hat = Hat::parse(&text, &file, dirs)
+            .with_context(|| format!("invalid hat file {}", file.display()))?;
+        let doc = text
+            .parse::<DocumentMut>()
+            .with_context(|| format!("invalid hat file {}", file.display()))?;
+        Ok(Self { hat, doc })
+    }
+
+    pub fn hat(&self) -> &Hat {
+        &self.hat
+    }
+
+    pub fn has_tool(&self, tool: &str) -> bool {
+        self.doc
+            .get("tools")
+            .and_then(Item::as_table_like)
+            .is_some_and(|tools| tools.contains_key(tool))
+    }
+
+    /// Appends the section at the end of the file, so its tool runs last.
+    pub fn add_tool(&mut self, tool: &str, settings: &[(String, SettingValue)]) -> Result<()> {
+        if !is_valid_tool_name(tool) {
+            bail!("tool name `{tool}` may only contain a-z, 0-9, `-` and `_`");
+        }
+        if self.has_tool(tool) {
+            bail!("hat `{}` already has [tools.{tool}]", self.hat.id);
+        }
+
+        // Without a position, toml_edit puts a new table next to its parent, which is not
+        // always last, as with `tools.git.x = ...` above `[hat]`.
+        let last = last_position(self.doc.as_table());
+        if !self.doc.contains_key("tools") {
+            // Implicit: no `[tools]` header line.
+            let mut tools = Table::new();
+            tools.set_implicit(true);
+            self.doc.insert("tools", Item::Table(tools));
+        }
+        let Some(tools) = self.doc["tools"].as_table_mut() else {
+            bail!(
+                "`tools` is written inline in {}; add [tools.{tool}] to the file by hand",
+                self.hat.file.display()
+            );
+        };
+
+        let mut section = Table::new();
+        section.set_position(Some(last + 1));
+        for (key, value) in settings {
+            section.insert(key, Item::Value(value.to_toml()));
+        }
+        tools.insert(tool, Item::Table(section));
+        Ok(())
+    }
+
+    /// Refuses to replace a table, which would drop every setting inside it.
+    pub fn set_tool(
+        &mut self,
+        tool: &str,
+        settings: &[(String, SettingValue)],
+        unset: &[String],
+    ) -> Result<()> {
+        let id = &self.hat.id;
+        let file = &self.hat.file;
+        let section = self
+            .doc
+            .get_mut("tools")
+            .and_then(Item::as_table_like_mut)
+            .and_then(|tools| tools.get_mut(tool))
+            .and_then(Item::as_table_like_mut)
+            .with_context(|| format!("hat `{id}` has no [tools.{tool}]"))?;
+
+        // Validate first, so a failure leaves the section whole.
+        if let Some(key) = unset.iter().find(|key| !section.contains_key(key)) {
+            bail!("[tools.{tool}] in hat `{id}` has no `{key}`");
+        }
+        for (key, _) in settings {
+            let is_table = section
+                .get(key)
+                .is_some_and(|item| item.is_table_like() || item.is_array_of_tables());
+            if is_table {
+                bail!(
+                    "`{key}` in [tools.{tool}] is a table; edit it in {}",
+                    file.display()
+                );
+            }
+        }
+
+        for key in unset {
+            section.remove(key);
+        }
+        for (key, value) in settings {
+            let mut new = value.to_toml();
+            match section.get_mut(key) {
+                // Keeps a trailing `# comment` on the line.
+                Some(Item::Value(old)) => {
+                    *new.decor_mut() = old.decor().clone();
+                    *old = new;
+                }
+                _ => {
+                    section.insert(key, Item::Value(new));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_tool(&mut self, tool: &str) -> Result<()> {
+        let removed = self
+            .doc
+            .get_mut("tools")
+            .and_then(Item::as_table_like_mut)
+            .and_then(|tools| tools.remove(tool));
+        if removed.is_none() {
+            bail!("hat `{}` has no [tools.{tool}]", self.hat.id);
+        }
+        Ok(())
+    }
+
+    pub fn to_toml(&self) -> String {
+        self.doc.to_string()
+    }
+
+    pub fn check(&self, dirs: &Dirs) -> Result<Hat> {
+        Hat::parse(&self.to_toml(), &self.hat.file, dirs)
+            .with_context(|| format!("the change would make {} invalid", self.hat.file.display()))
+    }
+
+    /// Refuses if the file changed since [`HatEdit::open`]: writing would undo that change.
+    pub fn save(self, dirs: &Dirs) -> Result<Hat> {
+        let hat = self.check(dirs)?;
+        let text = self.to_toml();
+        let file = &self.hat.file;
+
+        let current = fs::read_to_string(file)
+            .with_context(|| format!("failed to read {}", file.display()))?;
+        if fingerprint(&current) != self.hat.fingerprint {
+            bail!(
+                "{} changed since it was read; nothing was written",
+                file.display()
+            );
+        }
+
+        // Write through a symlink, as from a dotfiles repo, instead of replacing it.
+        let target = fs::canonicalize(file)
+            .with_context(|| format!("failed to resolve {}", file.display()))?;
+        let mut temp_name = target.file_name().unwrap_or_default().to_os_string();
+        temp_name.push(".tmp");
+        let temp = target.with_file_name(temp_name);
+
+        // Not `.toml`, so `hat_files` never reads it as a hat.
+        let written = fs::write(&temp, &text)
+            .and_then(|()| fs::metadata(&target))
+            .and_then(|meta| fs::set_permissions(&temp, meta.permissions()))
+            .and_then(|()| fs::rename(&temp, &target));
+        if let Err(err) = written {
+            let _ = fs::remove_file(&temp);
+            return Err(err).with_context(|| format!("failed to write {}", target.display()));
+        }
+        Ok(hat)
+    }
+}
+
+fn last_position(table: &Table) -> isize {
+    let mut last = table.position().unwrap_or(0);
+    for (_, item) in table {
+        match item {
+            Item::Table(inner) => last = last.max(last_position(inner)),
+            Item::ArrayOfTables(array) => {
+                for inner in array {
+                    last = last.max(last_position(inner));
+                }
+            }
+            _ => {}
+        }
+    }
+    last
 }
 
 /// A hat to remove, and what goes with it.

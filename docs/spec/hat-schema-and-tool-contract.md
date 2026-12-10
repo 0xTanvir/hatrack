@@ -1,4 +1,4 @@
-# Hatrack: Hat Schema and Tool Contract (Draft v0.3)
+# Hatrack: Hat Schema and Tool Contract (Draft v0.4)
 
 Dec 10, 2026 · @0xTanvir
 
@@ -28,7 +28,7 @@ Each shell wears at most one hat. Two shells can wear two hats at once.
 
 ## Hat schema
 
-One file per hat, at `~/.config/hat/hats/<id>.toml`. `hat` owns every section except `[tools.*]`, which it passes to the named tool unread.
+One file per hat, at `~/.config/hat/hats/<id>.toml`. `hat` owns every section except `[tools.*]`, which it passes to the named tool without interpreting it.
 
 ```toml
 schema = 1
@@ -59,7 +59,7 @@ ssh_key = "~/.ssh/acme_ed25519"
 | `[hat]` | `id` and `name` required. |
 | `[match]` | `paths` are absolute or `~`-relative. Overlap between hats is resolved by longest prefix. |
 | `[env]` | String values. Supports `~` and the placeholder `{state_dir}`. |
-| `[tools.<name>]` | Opaque to `hat`. Passed as is to the executable `hat-<name>`. |
+| `[tools.<name>]` | Opaque to `hat`. Passed as is to the executable `hat-<name>`. Its keys are checked only against what that tool describes, under [Tool description](#tool-description). |
 
 Unknown top-level keys are an error, so typos fail loudly. A `[tools.<name>]` section with no `hat-<name>` on `PATH` is a warning, so one set of hat files works across machines.
 
@@ -105,19 +105,31 @@ The hook resolves the hat on every prompt, which is only a path comparison. Tool
 | `hat ls` | Lists hats and marks the current one. |
 | `hat new <id>` | Writes a new hat file from `--name`, `--path` and `--env`, after the checks below. `--dry-run` prints it instead. |
 | `hat rm <id>` | Deletes the hat's file after asking. `--purge` also deletes its `{state_dir}`; `--yes` skips the question. |
-| `hat doctor` | Checks that the hook is installed, hat files parse, and each `[tools.*]` section has its executable. |
+| `hat tool ls` | Lists the `hat-<name>` executables on `PATH`, the tools hats name that are not installed, and the hats that name each. |
+| `hat tool add <id> <tool> [key=value]...` | Adds a `[tools.<tool>]` section to a hat, with the settings given. `--dry-run` prints the file instead. |
+| `hat tool set <id> <tool> [key=value]... [--unset <key>]...` | Changes settings in a section the hat already has. `--dry-run` prints the file instead. |
+| `hat tool rm <id> <tool>` | Removes a tool's section from a hat. |
+| `hat doctor` | Checks that the hook is installed, hat files parse, each `[tools.*]` section has its executable, and its keys and values match the tool's description. |
 | `hat hook <shell>` | Prints the shell integration, loaded with `eval "$(hat hook zsh)"`. |
 | `hat completions <shell>` | Prints a completion script. |
 
 Rules:
 
 - **`hat wear` and `hat off` work through the hook.** A child process cannot change its parent shell's environment, so the hook defines a `hat` shell function that evaluates what the binary prints. Without the hook, both commands print how to install it.
-- **`hat`, `hat why` and `hat ls` take `--json`.** Scripts and any later GUI parse that output, never the human-readable one.
+- **`hat`, `hat why`, `hat ls` and `hat tool ls` take `--json`.** Scripts and any later GUI parse that output, never the human-readable one.
 - **Exit codes are stable.** 0 is success, 1 is failure and 2 is a usage error.
-- **`hat new` refuses what would not work.** An id that is taken or not `a-z`, `0-9` and `-`; a path another hat already has, which resolution could not decide between; a variable name the hook would refuse. A path inside or around another hat's path is allowed, with a note on which one wins. It never replaces a file, and sets no tools: a `[tools.<name>]` section is added to the file afterwards. The Hatrack form applies the same checks, through the same code.
+- **`hat new` refuses what would not work.** An id that is taken or not `a-z`, `0-9` and `-`; a path another hat already has, which resolution could not decide between; a variable name the hook would refuse. A path inside or around another hat's path is allowed, with a note on which one wins. It never replaces a file, and sets no tools: a `[tools.<name>]` section is added afterwards, with `hat tool add` or by hand. The Hatrack form applies the same checks, through the same code.
 - **`hat new` writes paths the way a file keeps them.** A relative `--path` is taken from the current directory, and one in the home directory is written with `~`, so the file works for the same layout on another machine.
 - **`hat rm` keeps `{state_dir}` unless given `--purge`.** Tools keep files there, such as a login, and a hat made again with the same id picks them up. `--purge` also works once the file is gone. Removing the focus hat clears the focus. Shells that wear the hat take it off at their next prompt; a pin or `.hat.toml` that names it fails until it is changed. The Hatrack app removes a hat the same way.
 - **`hat rm` asks only on a terminal.** Without one, it refuses unless given `--yes`, so a script never deletes a hat by accident and never hangs on a question.
+- **`hat tool` changes one section and keeps the rest of the file as written,** comments and order included. A new section goes at the end of the file, so its tool runs last.
+- **`hat tool add` never replaces a section,** and `hat tool set` never creates one. `set` changes only the keys it is given; `rm` removes the whole section. `--unset` takes any key the section has, even one the description does not list, so a typo written by hand can be removed.
+- **Values follow the tool's description.** A `string` or `path` value is taken as typed, a `bool` must be `true` or `false`, an `integer` must be a number, and a `list` takes every value given for its key. Any other key given twice is refused. A path in the home directory is written with `~`, as `hat new` writes paths. A key the description does not list is refused, with the keys it does list. A key whose type is `table` is refused too: its settings are edited in the file.
+- **Without a description, every value is a string.** That covers a tool that has no `describe` and a tool that is not on `PATH`. `hat tool` writes the section and warns that it could not check the keys, so a hat file can be prepared on a machine where the tool is missing.
+- **A required key must be present.** `add` refuses a section without one, and `set --unset` refuses to remove one.
+- **A write is checked before it lands.** The new text must load as a hat file. It goes to a temporary file that is renamed over the hat file, and only if the hat file still has the fingerprint it had when it was read. A file that changed in between is reported, not overwritten.
+- **Shells see the change at their next prompt.** The file's fingerprint changes, so each shell that wears the hat re-applies it: an added tool is activated, and a removed one is deactivated and its variables restored.
+- **The Hatrack app edits tool sections through the same code.** It builds a form from the tool's description and offers only the tools on `PATH`. It reads `PATH` from your login shell, so started from Finder it finds the same tools as `hat`.
 
 ## Shell hook
 
@@ -161,12 +173,13 @@ Rules:
 
 ## Tool contract
 
-A tool is any executable named `hat-<name>` on `PATH`. `hat` runs it only when the hat being applied has a `[tools.<name>]` section. There is no manifest, no registration and no long-lived process.
+A tool is any executable named `hat-<name>` on `PATH`. There is no manifest, no registration and no long-lived process. `hat` runs it for the calls below, and only when the [security model](#security-model) allows it.
 
 | Call | When | Input and output |
 | --- | --- | --- |
 | `hat-<name> activate` | A hat with that section is applied. | JSON on stdin; an environment delta as JSON on stdout. |
 | `hat-<name> deactivate` | The shell takes that hat off. | The same JSON on stdin; no output required. |
+| `hat-<name> describe` | Optional. Someone adds or edits that tool's section, or `hat doctor` checks it. | Nothing on stdin; a [description](#tool-description) as JSON on stdout. |
 
 Input on stdin:
 
@@ -204,13 +217,67 @@ Rules:
 - **`deactivate` undoes side effects only.** A tool with none, such as one that only sets variables, can do nothing and exit 0.
 - **Paths in `config` arrive expanded.** `hat` resolves `~` and `{state_dir}` first.
 - **Unknown fields are ignored on both sides.** `version` changes only for a breaking change.
-- **Tools run in the order their sections appear** in the hat file, each with a 5-second limit.
+- **A tool may leave out an optional call.** If it exits non-zero for that call, or prints output that does not parse, `hat` takes it not to support the call. Adding an optional call to the contract does not change `version`.
+- **Tools run in the order their sections appear** in the hat file. Each call has a 5-second limit.
 - **Conflicts fail loudly.** If two tools set the same variable to different values, `hat` stops and names both.
 - **Every other subcommand belongs to the tool.** `hat-git check-remote` is run directly, not through `hat`.
+
+### Tool description
+
+`describe` lists the settings a tool reads from its `[tools.<name>]` section. `hat tool` uses it to give values their types and refuse typos, `hat doctor` to check sections written by hand, and the Hatrack app to build a form.
+
+```json
+{
+  "version": 1,
+  "summary": "Gives each hat its own git identity.",
+  "settings": [
+    {"key": "user_name", "type": "string", "label": "Name"},
+    {"key": "user_email", "type": "string", "label": "Email"},
+    {"key": "ssh_key", "type": "path", "label": "SSH key", "help": "Git uses this key and no other."},
+    {"key": "config", "type": "table", "label": "Other git settings", "help": "Git config keys, spelled the way git spells them."}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | The contract version the tool follows. `hat` ignores a description with a version it does not know. |
+| `summary` | One sentence on what the tool does. Optional. |
+| `settings[].key` | A top-level key of the section. |
+| `settings[].type` | One of the types below. |
+| `settings[].label` | A name for people, such as a form label. Optional; the key is used without one. |
+| `settings[].help` | One sentence for people. Optional. |
+| `settings[].required` | `true` if the tool cannot work without the key. Optional; `false` without one. |
+
+| Type | Value in the section |
+| --- | --- |
+| `string` | A string. |
+| `path` | A string that is a path. `hat` expands `~` and `{state_dir}` in it, as in every string. The app offers a file picker. |
+| `bool` | `true` or `false`. |
+| `integer` | A number. |
+| `list` | A list of strings. |
+| `table` | A table whose contents the tool alone defines, such as git config keys. `hat` checks only that it is a table. It is edited in the file, and the app shows it as TOML text. |
+
+A type `hat` does not know, from a later contract, is treated as `table`.
+
+Rules:
+
+- **A description lists every key the tool reads.** A key it does not list is a typo: `hat tool` refuses it and `hat doctor` warns. A tool that takes keys it cannot list puts them under a `table` setting.
+- **`describe` describes the executable, not a hat.** It reads nothing on stdin, has no side effects, and prints the same output every time for one build of the tool.
+- **A setting never holds a secret.** Hat files hold no secrets, so a tool must not describe a setting for a token or password. That way neither `hat tool` nor the app asks for one.
+- **A tool without a description still works.** `hat tool` writes its values as strings, `hat doctor` skips the key check, and the app shows the section as TOML text.
 
 ## Example: hat-git
 
 `hat-git` lives in its own repository and never edits `~/.gitconfig`. It writes a per-hat git config file and tells `hat` to point git at it.
+
+To add it to a hat, install it so `hat-git` is on `PATH`, then run:
+
+```sh
+hat tool add acme git user_name="Your Name" user_email=you@acme.com ssh_key=~/.ssh/acme_ed25519
+```
+
+`hat` runs `hat-git describe`, checks the three keys against it and appends a `[tools.git]` section to `acme.toml`. Settings under `[tools.git.config]` are added to the file by hand. From then on:
 
 1. You run `hat wear acme`, or `cd` into `~/work/acme`.
 2. `hat` finds `[tools.git]` in `acme.toml` and runs `hat-git activate` with that section as `config`.
@@ -225,9 +292,9 @@ Without `hat`, the same binary still works: pipe it the JSON by hand, or use its
 
 Tools run as trusted code with your full privileges; the contract is an agreement, not a sandbox.
 
-- **Only tools you named are run.** `hat` executes `hat-<name>` only when a hat file you wrote has a `[tools.<name>]` section.
+- **Only tools you named are run.** `hat` executes `hat-<name>` only when a hat file you wrote has a `[tools.<name>]` section, or when you name the tool yourself to add it, with `hat tool add` or by picking it in the Hatrack app. Listing tools runs none of them: `hat tool ls` and the app's tool list do not call `describe` or `--version` on a tool no hat names.
 - **Repository files are untrusted.** A `.hat.toml` in a cloned repo may only name an existing hat id. It cannot define variables, commands or tools.
-- **Hat files hold no secrets.** That keeps them safe to commit and share between machines.
+- **Hat files hold no secrets.** That keeps them safe to commit and share between machines, and it is why a tool description never asks for one.
 - **Isolation is by environment and config directory.** A process that ignores those variables can still read another hat's files. Strict separation needs a container, VM or separate OS user.
 
 ## Repository layout
@@ -249,12 +316,12 @@ hatrack/
           hook.rs
         args.rs                # clap definitions only
         commands.rs            # declares the commands/ submodules
-        hats.rs                # schema types, parsing, resolution order
+        hats.rs                # schema types, parsing, resolution order, writing hat files
         lib.rs                 # pub fn run(args) -> Result<ExitStatus>
         main.rs                # parse args, call hat::run, map to an exit code
         printer.rs             # human and --json output
         shell.rs               # hook scripts and export rendering per shell
-        tools.rs               # finds and runs hat-<name>, merges env deltas
+        tools.rs               # finds and runs hat-<name>, reads descriptions, merges env deltas
       tests/
         cli/                   # one test binary, split into modules
           snapshots/
@@ -282,14 +349,17 @@ Rules:
 
 ## Deferred until needed
 
-Each item was in the earlier draft and is left out of the first build. The right column says what would bring it back.
+Each item was considered and left out of the first build. The right column says what would bring it back.
 
 | Deferred | Add it when |
 | --- | --- |
 | Split into `hat_*` crates | A second binary needs one of the modules, or compile times hurt. |
-| `hat_protocol` crate and a JSON Schema for the contract | A second Rust tool wants to share the input and output types. |
+| `hat_protocol` crate and a JSON Schema for the contract | A second Rust tool wants to share the input, output and description types. |
 | JSON-RPC with long-lived tool processes | A tool needs progress reporting, status polling or to call back into `hat`. |
-| Tool manifest, `hat tool add`, binary hash pinning | People other than you install tools. |
+| Tool manifest, binary hash pinning | People other than you install tools. |
+| Installing tools from `hat` or the app | Tools come from somewhere `hat` could know before they are installed, such as a list of known tools. |
+| A `check` call that validates a section's values | A tool has settings that can be wrong in a way its description cannot express, and finding out at activation hurts. |
+| `hat tool` and the app's form for keys inside a `table` setting | Editing a table such as `[tools.git.config]` by hand is common enough to hurt. |
 | A `hat focus` command, and tools that act on the focus hat alone | The timer or Docker tool needs one machine-wide hat while shells differ. |
 | Secret references such as keychain and 1Password | A hat needs a token that cannot live in a per-hat config directory. |
 | `extends` between hat files | Two hats share enough settings that copying hurts. |

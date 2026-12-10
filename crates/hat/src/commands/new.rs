@@ -7,7 +7,6 @@
 use std::collections::BTreeSet;
 use std::env;
 use std::io::{self, Write as _};
-use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 
@@ -34,7 +33,7 @@ pub(crate) fn run(
     let cwd = env::current_dir().context("could not determine the current directory")?;
     let paths = paths
         .iter()
-        .map(|path| file_path(path, &cwd, &dirs.home))
+        .map(|path| hats::path_for_file(path, &cwd, &dirs.home))
         .collect();
 
     // A name the hook would refuse when it applies the hat is refused now, with its message.
@@ -121,40 +120,4 @@ fn notes(hat: &Hat, dirs: &Dirs) -> Result<Vec<String>> {
         }
     }
     Ok(notes)
-}
-
-/// Writes a path the way a hat file keeps it.
-///
-/// A path in the home directory starts with `~`, so the file also works on a machine whose
-/// home is elsewhere: the shell has expanded the `~` that was typed. A relative path is taken
-/// from `cwd`, with `.` and `..` worked out here, since the directory need not exist yet.
-fn file_path(typed: &str, cwd: &Path, home: &Path) -> String {
-    // A `~` that reaches here was quoted, or came after `=`. The parser expands it.
-    if typed.starts_with('~') {
-        return typed.to_owned();
-    }
-
-    let mut path = PathBuf::new();
-    // `join` keeps an absolute `typed` as it is.
-    for component in cwd.join(typed).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                path.pop();
-            }
-            other => path.push(other),
-        }
-    }
-
-    // With `/` as home, every path would start with `~`.
-    match path.strip_prefix(home) {
-        Ok(rest) if home.parent().is_some() => {
-            if rest.as_os_str().is_empty() {
-                "~".to_owned()
-            } else {
-                format!("~/{}", rest.display())
-            }
-        }
-        _ => path.display().to_string(),
-    }
 }

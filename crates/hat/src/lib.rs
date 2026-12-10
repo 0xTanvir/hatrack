@@ -57,6 +57,7 @@ pub fn run(args: Args) -> Result<ExitStatus> {
             dry_run,
         }) => commands::new::run(&id, name.as_deref(), &paths, &env, dry_run),
         Some(Command::Rm { id, purge, yes }) => commands::rm::run(&id, purge, yes),
+        Some(Command::Tool { command }) => commands::tool::run(command),
         Some(Command::Doctor) => commands::doctor::run(),
         Some(Command::Hook { shell }) => commands::hook::run(shell.into()),
         Some(Command::Completions { shell }) => commands::completions::run(shell),
