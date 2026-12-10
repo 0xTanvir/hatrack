@@ -31,6 +31,12 @@ pub const IDLE: u32 = 0x003A_3E45;
 
 pub const OK: u32 = 0x004C_C38A;
 pub const WARNING: u32 = 0x00E8_B339;
+/// What deletes something: the Remove buttons and what they will delete.
+pub const DANGER: u32 = 0x00F0_6A6A;
+
+/// What covers the window behind the "Remove hat" dialog. It is `0xRRGGBBAA`, unlike every
+/// other color here, so that the hat's page stays faintly in view.
+pub const SCRIM_RGBA: u32 = 0x0000_00B8;
 
 /// The "New hat" dialog and what is behind it.
 pub const BACKDROP: u32 = 0x000A_0B0C;

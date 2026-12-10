@@ -47,13 +47,15 @@ cd ~               # hat: took off acme
 hat wear acme      # pin this shell to acme, wherever it is
 hat off            # remove the pin
 hat doctor         # check hat files, tool executables and the hook
+hat rm acme        # delete acme.toml after asking; --purge also deletes its state
 ```
 
 ## Desktop app
 
 Hatrack is a desktop app that shows the hats on this machine and lets you wear one for the
 whole machine: shells with no pin, no `.hat.toml` and no matching directory then wear it. It
-also has a form that makes a new hat. It runs on macOS; Linux and Windows are planned.
+also makes new hats with a form and removes hats. It runs on macOS; Linux and Windows are
+planned.
 
 ```sh
 cargo run -p hatrack

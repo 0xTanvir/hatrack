@@ -1,5 +1,6 @@
 //! The main window: a title bar, the sidebar, and the selected hat or the "No hat" page.
-//! While a hat is being made, the "New hat" form takes the place of both.
+//! While a hat is being made, the "New hat" form takes the place of both. While a hat is
+//! being removed, the "Remove hat" dialog lies on top of them.
 //!
 //! gpui redraws by calling `render` again. The view keeps its data and the selection; every
 //! element is rebuilt from those on each call, so there is nothing to keep in sync by hand.
@@ -11,11 +12,12 @@ use gpui::{
 
 use crate::model::{self, HatCard, Rack, ToolCard};
 use crate::new_hat::{FormEvent, NewHatForm};
+use crate::remove_hat::{RemoveEvent, RemoveHatDialog};
 use crate::theme::{
-    BORDER, BUTTON, CARD, CARD_BORDER, CHROME, DIVIDER, GLYPH, GLYPH_BORDER, HOVER, IDLE, MUTED,
-    OK, ON_COLOR, PANEL, SELECTED, TEXT, TEXT_CHIP, TEXT_SOFT, WARNING, WINDOW, c,
+    BORDER, BUTTON, CARD, CARD_BORDER, CHROME, DANGER, DIVIDER, GLYPH, GLYPH_BORDER, HOVER, IDLE,
+    MUTED, OK, ON_COLOR, PANEL, SELECTED, TEXT, TEXT_CHIP, TEXT_SOFT, WARNING, WINDOW, c,
 };
-use crate::{CloseWindow, NewHat, Reload};
+use crate::{CloseWindow, NewHat, Reload, RemoveHat};
 
 /// The font for paths, variables and commands. macOS ships it; Linux and Windows will need
 /// their own.
@@ -34,6 +36,8 @@ pub struct RackView {
     error: Option<String>,
     /// The "New hat" form, while it is open.
     form: Option<Entity<NewHatForm>>,
+    /// The "Remove hat" dialog, while it is open.
+    removing: Option<Entity<RemoveHatDialog>>,
     focus: FocusHandle,
 }
 
@@ -57,6 +61,7 @@ impl RackView {
             rack,
             error: None,
             form: None,
+            removing: None,
             focus,
         }
     }
@@ -91,9 +96,14 @@ impl RackView {
         self.reload(cx);
     }
 
+    /// Whether the form or the dialog is open. Either one has the window's keys.
+    fn busy(&self) -> bool {
+        self.form.is_some() || self.removing.is_some()
+    }
+
     /// Opens the "New hat" form. It stays until it sends a [`FormEvent`].
     fn open_form(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.form.is_some() {
+        if self.busy() {
             return;
         }
         let rack = self.rack.clone();
@@ -127,9 +137,66 @@ impl RackView {
         self.reload(cx);
     }
 
+    /// Asks before removing the hat on show. Without one, on the "No hat" page, there is
+    /// nothing to remove and Cmd-Delete does nothing.
+    fn open_removal(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.busy() {
+            return;
+        }
+        let Some(hat) = self.selected() else {
+            return;
+        };
+        match model::removal(hat) {
+            Ok(removal) => {
+                let dialog = cx.new(|cx| RemoveHatDialog::new(removal, window, cx));
+                cx.subscribe_in(&dialog, window, Self::removal_ended)
+                    .detach();
+                self.removing = Some(dialog);
+                cx.notify();
+            }
+            // The file went away since the last read. The reload shows that.
+            Err(err) => {
+                self.error = Some(err);
+                self.reload(cx);
+            }
+        }
+    }
+
+    fn removal_ended(
+        &mut self,
+        _: &Entity<RemoveHatDialog>,
+        event: &RemoveEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.removing = None;
+        self.focus.focus(window, cx);
+
+        if let RemoveEvent::Confirmed { id, purge } = event {
+            let position = self.rack.hats.iter().position(|hat| &hat.id == id);
+            // An error after the file is gone, such as a state folder that could not be
+            // deleted, shows in the doctor card with the hat already gone from the list.
+            self.error = model::remove(id, *purge).err();
+            self.reload(cx);
+            // As in a Mac list, the hat below takes the place of the one removed, or the one
+            // above when it was the last. Only when it is really gone: a failed removal keeps
+            // the hat on show next to its error.
+            if self.selected().is_none()
+                && let Some(position) = position
+            {
+                let hats = &self.rack.hats;
+                self.selected = hats
+                    .get(position)
+                    .or_else(|| hats.last())
+                    .map(|hat| hat.id.clone());
+            }
+        }
+        cx.notify();
+    }
+
     /// Cmd-1 to Cmd-9 show the hat in that position.
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.form.is_some() {
+        if self.busy() {
             return;
         }
         let keystroke = &event.keystroke;
@@ -540,6 +607,9 @@ impl Render for RackView {
             .on_action(cx.listener(|this, _: &NewHat, window, cx| {
                 this.open_form(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &RemoveHat, window, cx| {
+                this.open_removal(window, cx);
+            }))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
@@ -560,7 +630,10 @@ impl Render for RackView {
                         // An entity that implements `Render` can be a child like any element.
                         Some(form) => body.child(form.clone()),
                         None => body.child(self.sidebar(cx)).child(self.main(window, cx)),
-                    }),
+                    })
+                    // The dialog places itself over the sidebar and the page. It is the last
+                    // child, so it is drawn on top.
+                    .children(self.removing.clone()),
             )
     }
 }
@@ -647,6 +720,11 @@ fn hat_header(hat: &HatCard, is_worn: bool, cx: &mut Context<'_, RackView>) -> D
                 .flex()
                 .flex_shrink_0()
                 .gap_2()
+                .child(
+                    button("remove", "Remove…")
+                        .text_color(c(DANGER))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_removal(window, cx))),
+                )
                 .child(
                     button("edit", "Edit TOML")
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&file))),

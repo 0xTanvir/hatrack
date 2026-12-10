@@ -39,6 +39,22 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Delete a hat's file, after asking
+    ///
+    /// The hat's state directory, where its tools keep files such as a login, stays unless
+    /// --purge is given. `--purge` also works after the file is gone. Removing the focus hat
+    /// clears the focus. Shells that wear the hat take it off at their next prompt.
+    #[command(visible_alias = "remove")]
+    Rm {
+        /// The hat id, as in `~/.config/hat/hats/<id>.toml`
+        id: String,
+        /// Also delete the hat's state directory, `~/.local/state/hat/hats/<id>`
+        #[arg(long)]
+        purge: bool,
+        /// Do not ask first. Needed when stdin is not a terminal
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Check hat files and the tools they name
     Doctor,
     /// Print the shell integration, loaded with `eval "$(hat hook zsh)"`

@@ -13,12 +13,13 @@ use crate::view::RackView;
 
 mod model;
 mod new_hat;
+mod remove_hat;
 mod text_input;
 mod theme;
 mod view;
 
 // An action is a named command. Menus and key bindings send it; a handler receives it.
-actions!(hatrack, [Quit, Reload, CloseWindow, NewHat]);
+actions!(hatrack, [Quit, Reload, CloseWindow, NewHat, RemoveHat]);
 
 fn main() {
     // `gpui` is the framework; `gpui_platform` picks the backend for the operating system.
@@ -29,12 +30,17 @@ fn main() {
             KeyBinding::new("cmd-r", Reload, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
             KeyBinding::new("cmd-n", NewHat, None),
+            // Cmd-Delete, as Finder uses for "Move to Trash". A text field binds it for itself,
+            // and the field's binding wins while it has the focus.
+            KeyBinding::new("cmd-backspace", RemoveHat, None),
         ]);
-        // The form and its text fields bring their own keys, which apply only inside them.
+        // The dialogs and the text fields bring their own keys, which apply only inside them.
         text_input::bind_keys(cx);
         new_hat::bind_keys(cx);
+        remove_hat::bind_keys(cx);
         cx.set_menus([Menu::new("Hatrack").items([
             MenuItem::action("New Hat", NewHat),
+            MenuItem::action("Remove Hat…", RemoveHat),
             MenuItem::separator(),
             MenuItem::action("Reload", Reload),
             MenuItem::action("Close Window", CloseWindow),

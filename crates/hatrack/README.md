@@ -1,7 +1,7 @@
 # hatrack
 
 The desktop app for `hat`. One window shows the hats on this machine, lets you wear one for the
-whole machine and makes new ones.
+whole machine, makes new ones and removes them.
 
 ```sh
 cargo run -p hatrack
@@ -21,6 +21,7 @@ cargo run -p hatrack
 - **The "No hat" page.** Shown when nothing is selected, with a card per hat to wear.
 - **Edit TOML** hands the hat's file to your editor.
 - **New hat.** A form for a new hat, opened from the sidebar or with Cmd-N. See below.
+- **Remove.** Deletes a hat after asking, from its page or with Cmd-Delete. See below.
 
 The app re-reads everything when its window becomes active, and on Cmd-R.
 
@@ -60,11 +61,37 @@ replaced.
 
 **Create** shows the new hat's page. **Create and wear** also wears it for the whole machine.
 
+## Remove a hat
+
+**Remove…** on a hat's page, Cmd-Delete, or Hatrack › Remove Hat… asks first, in a dialog that
+lists each path and whether it is deleted or kept. It removes the hat the way `hat rm` does,
+through the same code in the `hat` library:
+
+- The hat file is deleted.
+- The state folder, `~/.local/state/hat/hats/<id>`, is kept unless **Also delete the state
+  folder** is ticked. Tools keep files there, such as a login, and a new hat with the same id
+  picks them up. The box is only there when the folder exists.
+- A hat worn for the whole machine is taken off.
+- The color the app kept for the hat is forgotten.
+
+Shells that wear the hat take it off at their next prompt. A pin or a `.hat.toml` that names it
+fails until it is changed; the dialog says so.
+
+| Key | Does |
+| --- | --- |
+| Enter | Remove |
+| Escape | Cancel |
+
+The hat below the removed one is shown next, or the one above when it was the last. If part of
+the removal fails, such as a state folder that cannot be deleted, the doctor card says what.
+
 ## What it does not do yet
 
 - **No menu bar switcher.** It is in the design.
 - **No editing in the app.** A hat that exists is changed in its file. That includes its
-  tools, its color and deleting it.
+  tools and its color.
+- **A hat file that does not parse cannot be removed here.** It is not in the list, only in
+  the doctor card. `hat rm <id>` removes it.
 - **No "Copy from" in the form.** The design starts a new hat from an existing one; the form
   starts blank.
 - **No live tool state.** A tool card shows the settings from the hat's file. What a tool did
@@ -95,14 +122,16 @@ Two `gpui_platform` features matter:
 | File | Holds |
 | --- | --- |
 | `src/main.rs` | Starts the app: menu, key bindings and the window |
-| `src/model.rs` | Reads hats through the `hat` library into plain data, checks the form, and writes the focus, a new hat and its color; no gpui |
+| `src/model.rs` | Reads hats through the `hat` library into plain data, checks the form, writes the focus, a new hat and its color, and removes a hat; no gpui |
 | `src/view.rs` | The window's view and its `render` |
 | `src/new_hat.rs` | The "New hat" form |
+| `src/remove_hat.rs` | The "Remove hat" dialog |
 | `src/text_input.rs` | A one-line text field |
 | `src/theme.rs` | The colors |
 
 The form's file is written by `hat::hats::Draft` and `hat::hats::create` in the `hat`
-library, next to the parser, so a later `hat new` command can use the same code.
+library, next to the parser, so a later `hat new` command can use the same code. Removing goes
+through `hat::hats::Removal`, which `hat rm` uses too.
 
 A tool's settings are shown as flat `key = value` rows, whatever the tool. That is how the app
 covers every `hat-<name>` without knowing any of them.
