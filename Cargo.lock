@@ -2040,6 +2040,7 @@ dependencies = [
  "gpui_platform",
  "hat",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

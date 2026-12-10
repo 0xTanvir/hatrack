@@ -28,6 +28,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # `preserve_order` keeps `[tools.*]` sections in file order, which is the order tools run in.
 toml = { version = "1.2.3", features = ["preserve_order"] }
+# Text is edited by grapheme, what a reader sees as one character, and moved through by word.
+unicode-segmentation = "1.14.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

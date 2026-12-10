@@ -4,12 +4,13 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hasher};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fmt, fs, io};
 
 // `as _` brings the `.context()` methods into scope without the trait's name, which would
 // clash with the `Context` struct below.
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 /// The only `schema` value this build understands.
@@ -238,7 +239,8 @@ impl Context {
     }
 }
 
-fn is_valid_id(id: &str) -> bool {
+/// Whether `id` can be a context id: `a-z`, `0-9` and `-`, and not empty.
+pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
@@ -293,13 +295,108 @@ pub fn expand(value: &str, home: &Path, state_dir: &Path) -> String {
 }
 
 /// Expands `~` and `~/...`. A `~user` prefix is left alone.
-fn expand_tilde(value: &str, home: &Path) -> String {
+pub fn expand_tilde(value: &str, home: &Path) -> String {
     if value == "~" {
         home.to_string_lossy().into_owned()
     } else if let Some(rest) = value.strip_prefix("~/") {
         home.join(rest).to_string_lossy().into_owned()
     } else {
         value.to_owned()
+    }
+}
+
+/// A context that is not a file yet. The Hatrack app fills one in from its "New context" form.
+///
+/// A draft has no `[tools.*]` sections: a tool's settings are added to the file afterwards.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub id: String,
+    pub name: String,
+    /// `[match].paths` as they go into the file: absolute, or starting with `~`.
+    pub paths: Vec<String>,
+    /// `[env]`, in the order the file lists it.
+    pub env: Vec<(String, String)>,
+}
+
+impl Draft {
+    /// The text of the context file. A section with nothing in it is left out.
+    pub fn to_toml(&self) -> String {
+        let mut lines = vec![
+            format!("schema = {SCHEMA_VERSION}"),
+            String::new(),
+            "[context]".to_owned(),
+            format!("id = {}", toml_string(&self.id)),
+            format!("name = {}", toml_string(&self.name)),
+        ];
+        if !self.paths.is_empty() {
+            let paths: Vec<String> = self.paths.iter().map(|path| toml_string(path)).collect();
+            lines.push(String::new());
+            lines.push("[match]".to_owned());
+            lines.push(format!("paths = [{}]", paths.join(", ")));
+        }
+        if !self.env.is_empty() {
+            lines.push(String::new());
+            lines.push("[env]".to_owned());
+            for (name, value) in &self.env {
+                lines.push(format!("{} = {}", toml_key(name), toml_string(value)));
+            }
+        }
+        lines.join("\n") + "\n"
+    }
+
+    /// The file [`create`] writes.
+    pub fn file(&self, dirs: &Dirs) -> PathBuf {
+        dirs.contexts_dir().join(format!("{}.toml", self.id))
+    }
+
+    /// Reads the draft's text with the parser that reads context files, so a draft passes
+    /// exactly when its file would load.
+    pub fn check(&self, dirs: &Dirs) -> Result<Context> {
+        Context::parse(&self.to_toml(), &self.file(dirs), dirs)
+    }
+}
+
+/// Writes a draft as a new context file and returns the context it holds. It never replaces a
+/// file: an id that is taken is an error.
+pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Context> {
+    // Checked before anything is written, so a draft that would not load leaves no file behind.
+    let context = draft
+        .check(dirs)
+        .with_context(|| format!("context `{}` is not valid", draft.id))?;
+
+    let dir = dirs.contexts_dir();
+    fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
+
+    // `create_new` makes "does not exist yet" and "create it" one step. A check followed by a
+    // write would leave a moment in which another program could create the file.
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&context.file)
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::AlreadyExists => anyhow!("{} already exists", context.file.display()),
+            _ => anyhow!(err).context(format!("failed to create {}", context.file.display())),
+        })?;
+    file.write_all(draft.to_toml().as_bytes())
+        .with_context(|| format!("failed to write {}", context.file.display()))?;
+    Ok(context)
+}
+
+/// Writes `text` as a TOML string, with its quotes and escapes.
+fn toml_string(text: &str) -> String {
+    toml::Value::String(text.to_owned()).to_string()
+}
+
+/// Writes a TOML key. Only letters, digits, `_` and `-` may go unquoted.
+fn toml_key(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if bare {
+        key.to_owned()
+    } else {
+        toml_string(key)
     }
 }
 

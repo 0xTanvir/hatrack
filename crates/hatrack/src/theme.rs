@@ -32,6 +32,24 @@ pub const IDLE: u32 = 0x003A_3E45;
 pub const OK: u32 = 0x004C_C38A;
 pub const WARNING: u32 = 0x00E8_B339;
 
+/// The "New context" dialog and what is behind it.
+pub const BACKDROP: u32 = 0x000A_0B0C;
+pub const DIALOG: u32 = 0x0012_1418;
+pub const DIALOG_FOOT: u32 = 0x0010_1216;
+/// A text field's border: at rest, with focus, and with a problem in its value.
+pub const FIELD_BORDER: u32 = 0x002A_2E35;
+pub const ACCENT: u32 = 0x005B_9BF0;
+pub const WARNING_BORDER: u32 = 0x008A_6A2A;
+pub const PLACEHOLDER: u32 = 0x005A_5F68;
+/// A button that is only text, such as "Add path".
+pub const LINK: u32 = 0x009C_C2FF;
+/// The ring around the picked color.
+pub const RING: u32 = 0x00F2_F3F5;
+/// The TOML preview: a `[section]` line, a `key = value` line and the line numbers.
+pub const TOML_SECTION: u32 = 0x0082_AAFF;
+pub const TOML_VALUE: u32 = 0x00B5_D99C;
+pub const LINE_NUMBER: u32 = 0x004E_535B;
+
 /// Shorthand: every color above goes through this on its way into an element.
 pub fn c(hex: u32) -> Rgba {
     rgb(hex)

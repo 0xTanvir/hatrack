@@ -53,7 +53,8 @@ hat doctor         # check context files, tool executables and the hook
 
 Hatrack is a desktop app that shows the contexts on this machine and lets you wear one for the
 whole machine: shells with no pin, no `.hat.toml` and no matching directory then use it. It
-runs on macOS; Linux and Windows are planned.
+also has a form that writes a new context file. It runs on macOS; Linux and Windows are
+planned.
 
 ```sh
 cargo run -p hatrack

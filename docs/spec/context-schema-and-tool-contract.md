@@ -77,6 +77,7 @@ Config can live in git; state stays local.
 ~/.local/state/hat/
   contexts/acme/           # {state_dir}: per-context files, such as isolated config dirs
   focus                    # the id of the focus context, when one is worn
+  colors.json              # the Hatrack app's own file: the color picked for each context
 ```
 
 A shell's context is the first match in this order:

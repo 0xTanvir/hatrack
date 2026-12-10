@@ -1,23 +1,25 @@
 //! The main window: a title bar, the sidebar, and the selected context or the "No context" page.
+//! While a context is being made, the "New context" form takes the place of both.
 //!
 //! gpui redraws by calling `render` again. The view keeps its data and the selection; every
 //! element is rebuilt from those on each call, so there is nothing to keep in sync by hand.
 
 use gpui::{
-    Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString, Stateful,
-    Window, div, prelude::*, px, relative,
+    Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
 
 use crate::model::{self, ContextCard, Rack, ToolCard};
+use crate::new_context::{FormEvent, NewContextForm};
 use crate::theme::{
     BORDER, BUTTON, CARD, CARD_BORDER, CHROME, DIVIDER, GLYPH, GLYPH_BORDER, HOVER, IDLE, MUTED,
     OK, ON_COLOR, PANEL, SELECTED, TEXT, TEXT_CHIP, TEXT_SOFT, WARNING, WINDOW, c,
 };
-use crate::{CloseWindow, Reload};
+use crate::{CloseWindow, NewContext, Reload};
 
 /// The font for paths, variables and commands. macOS ships it; Linux and Windows will need
 /// their own.
-const MONO: &str = "Menlo";
+pub const MONO: &str = "Menlo";
 
 const SIDEBAR_WIDTH: f32 = 232.;
 /// The horizontal padding of the main pane, one side.
@@ -30,6 +32,8 @@ pub struct RackView {
     selected: Option<String>,
     /// Why the last wear or take off failed.
     error: Option<String>,
+    /// The "New context" form, while it is open.
+    form: Option<Entity<NewContextForm>>,
     focus: FocusHandle,
 }
 
@@ -52,12 +56,17 @@ impl RackView {
             selected: rack.worn.clone(),
             rack,
             error: None,
+            form: None,
             focus,
         }
     }
 
     fn reload(&mut self, cx: &mut Context<'_, Self>) {
         self.rack = model::load();
+        if let Some(form) = &self.form {
+            let rack = self.rack.clone();
+            form.update(cx, |form, cx| form.set_rack(rack, cx));
+        }
         // `notify` tells gpui this view changed and must be rendered again.
         cx.notify();
     }
@@ -82,8 +91,47 @@ impl RackView {
         self.reload(cx);
     }
 
+    /// Opens the "New context" form. It stays until it sends a [`FormEvent`].
+    fn open_form(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.form.is_some() {
+            return;
+        }
+        let rack = self.rack.clone();
+        let form = cx.new(|cx| NewContextForm::new(rack, window, cx));
+        // `subscribe_in` is `subscribe` for a handler that also needs the window.
+        cx.subscribe_in(&form, window, Self::form_ended).detach();
+        self.form = Some(form);
+        cx.notify();
+    }
+
+    fn form_ended(
+        &mut self,
+        _: &Entity<NewContextForm>,
+        event: &FormEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        // Dropping the form drops its fields, and the focus one of them had goes back to the
+        // window so that its keys keep working.
+        self.form = None;
+        self.focus.focus(window, cx);
+
+        if let FormEvent::Created { id, color, wear } = event {
+            // The file exists by now. A color or a focus that cannot be saved is shown in the
+            // doctor card and the new context is shown all the same.
+            let color = model::set_color(id, *color).err();
+            let worn = wear.then(|| model::wear(Some(id)).err()).flatten();
+            self.error = color.or(worn);
+            self.selected = Some(id.clone());
+        }
+        self.reload(cx);
+    }
+
     /// Cmd-1 to Cmd-9 show the context in that position.
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.form.is_some() {
+            return;
+        }
         let keystroke = &event.keystroke;
         let position = keystroke
             .key
@@ -243,7 +291,28 @@ impl RackView {
                             .flex_col()
                             .gap(px(2.))
                             .child(sidebar_label("Contexts"))
-                            .children(contexts),
+                            .children(contexts)
+                            .child(
+                                div()
+                                    .id("new-context")
+                                    .h(px(36.))
+                                    .px(px(10.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .text_color(c(MUTED))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(c(HOVER)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_form(window, cx);
+                                    }))
+                                    // As wide as a context's color square, so the labels line up.
+                                    .child(div().w(px(10.)).flex().justify_center().child("+"))
+                                    .child("New context")
+                                    .child(div().flex_1())
+                                    .child(mono("⌘N", 11.)),
+                            ),
                     )
                     .child(
                         div()
@@ -345,7 +414,24 @@ impl RackView {
             Some(context) => {
                 let is_worn = self.rack.worn.as_ref() == Some(&context.id);
                 pane.child(context_header(context, is_worn, cx))
-                    .when(!context.tools.is_empty(), |pane| {
+                    .map(|pane| {
+                        if context.tools.is_empty() {
+                            // A context made with the form starts here: tools are set up in
+                            // its file, not in the form.
+                            return pane.child(
+                                panel().p_4().gap_2().child(heading("No tools")).child(
+                                    div()
+                                        .text_color(c(TEXT_SOFT))
+                                        .line_height(relative(1.45))
+                                        .child(
+                                            "This context only sets its variables. To have a \
+                                             tool act on it, add a [tools.<name>] section with \
+                                             Edit TOML; hat then runs hat-<name> with that \
+                                             section when a shell enters the context.",
+                                        ),
+                                ),
+                            );
+                        }
                         pane.child(
                             div()
                                 .grid()
@@ -381,10 +467,18 @@ impl RackView {
             .gap_3()
             .child(heading("Wear a context"));
         if self.rack.contexts.is_empty() {
-            return section.child(div().text_color(c(MUTED)).child(format!(
-                "No contexts yet. Create a file named <id>.toml in {} and come back to this window.",
-                self.rack.contexts_dir
-            )));
+            return section
+                .child(div().text_color(c(MUTED)).child(format!(
+                    "No contexts yet. A context is a file named <id>.toml in {}.",
+                    self.rack.contexts_dir
+                )))
+                .child(
+                    div().flex().child(
+                        button("first-context", "New context").on_click(
+                            cx.listener(|this, _, window, cx| this.open_form(window, cx)),
+                        ),
+                    ),
+                );
         }
 
         let cards = self
@@ -461,6 +555,9 @@ impl Render for RackView {
         div()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Reload, _, cx| this.reload(cx)))
+            .on_action(cx.listener(|this, _: &NewContext, window, cx| {
+                this.open_form(window, cx);
+            }))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
@@ -477,8 +574,11 @@ impl Render for RackView {
                     // Without a minimum of zero a flex child cannot be smaller than its content,
                     // and the panes would grow past the window and never scroll.
                     .min_h(px(0.))
-                    .child(self.sidebar(cx))
-                    .child(self.main(window, cx)),
+                    .map(|body| match &self.form {
+                        // An entity that implements `Render` can be a child like any element.
+                        Some(form) => body.child(form.clone()),
+                        None => body.child(self.sidebar(cx)).child(self.main(window, cx)),
+                    }),
             )
     }
 }
@@ -823,7 +923,7 @@ fn chip(text: &'static str) -> Div {
 }
 
 /// Text in the monospace font.
-fn mono(text: impl Into<SharedString>, size: f32) -> Div {
+pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {
     div()
         .font_family(MONO)
         .text_size(px(size))
@@ -831,7 +931,7 @@ fn mono(text: impl Into<SharedString>, size: f32) -> Div {
 }
 
 /// The colored square that stands for a context.
-fn square(size: f32, radius: f32, color: u32) -> Div {
+pub fn square(size: f32, radius: f32, color: u32) -> Div {
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -839,12 +939,12 @@ fn square(size: f32, radius: f32, color: u32) -> Div {
         .bg(c(color))
 }
 
-fn dot(size: f32, color: u32) -> Div {
+pub fn dot(size: f32, color: u32) -> Div {
     square(size, size / 2., color)
 }
 
 /// A button is a `div` that looks like one. It needs an id to receive clicks.
-fn button(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
+pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     button_shape(id, text)
         .border_color(c(BORDER))
         .bg(c(BUTTON))
@@ -852,7 +952,11 @@ fn button(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
 }
 
 /// The button that wears a context, in the context's color.
-fn primary_button(id: &'static str, text: impl Into<SharedString>, color: u32) -> Stateful<Div> {
+pub fn primary_button(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    color: u32,
+) -> Stateful<Div> {
     button_shape(id, text)
         .px_4()
         .border_color(c(color))
@@ -864,7 +968,7 @@ fn primary_button(id: &'static str, text: impl Into<SharedString>, color: u32) -
 
 /// What every button shares. The colors and the hover style are left to the caller, because
 /// gpui accepts only one hover style per element and panics on a second.
-fn button_shape(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
+fn button_shape(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(34.))
