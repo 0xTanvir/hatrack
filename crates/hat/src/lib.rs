@@ -1,6 +1,6 @@
-//! `hat` switches a shell between company contexts.
+//! `hat` switches a shell between hats, one for each company or client.
 //!
-//! The binary in `main.rs` is a thin wrapper around [`run`]. `context`, `shell` and `tools` hold
+//! The binary in `main.rs` is a thin wrapper around [`run`]. `hats`, `shell` and `tools` hold
 //! the logic and do not depend on clap or on each other; `commands` wires them to the CLI.
 
 use std::process::ExitCode;
@@ -13,7 +13,7 @@ use crate::printer::Printer;
 
 pub mod args;
 mod commands;
-pub mod context;
+pub mod hats;
 pub mod printer;
 pub mod shell;
 pub mod tools;

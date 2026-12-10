@@ -1,6 +1,6 @@
 //! The tool contract: finding `hat-<name>`, running it, and merging what tools return.
 //!
-//! This module is a future `hat_runner` crate. It must not import clap, `context` or `shell`.
+//! This module is a future `hat_runner` crate. It must not import clap, `hats` or `shell`.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -25,7 +25,7 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, Serialize)]
 pub struct Input {
     pub version: u32,
-    pub context: ContextRef,
+    pub hat: HatRef,
     /// The `[tools.<name>]` section, with `~` and `{state_dir}` already expanded.
     pub config: serde_json::Value,
     pub state_dir: PathBuf,
@@ -33,7 +33,7 @@ pub struct Input {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct ContextRef {
+pub struct HatRef {
     pub id: String,
     pub name: String,
 }

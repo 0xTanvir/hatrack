@@ -1,6 +1,6 @@
-//! Context files: schema types, parsing and the resolution order.
+//! Hat files: schema types, parsing and the resolution order.
 //!
-//! This module is a future `hat_context` crate. It must not import clap, `shell` or `tools`.
+//! This module is a future `hat_hats` crate. It must not import clap, `shell` or `tools`.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hasher};
@@ -8,18 +8,16 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fmt, fs, io};
 
-// `as _` brings the `.context()` methods into scope without the trait's name, which would
-// clash with the `Context` struct below.
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 /// The only `schema` value this build understands.
 pub const SCHEMA_VERSION: i64 = 1;
 
-/// The environment variable that pins a shell to a context.
-pub const PIN_VAR: &str = "HAT_CONTEXT";
+/// The environment variable that pins a shell to a hat.
+pub const PIN_VAR: &str = "HAT_PIN";
 
-/// The file a repository uses to name a context.
+/// The file a repository uses to name a hat.
 pub const MARKER_FILE: &str = ".hat.toml";
 
 /// Where `hat` keeps config and state.
@@ -47,23 +45,23 @@ impl Dirs {
         })
     }
 
-    /// The directory that holds one `<id>.toml` per context.
-    pub fn contexts_dir(&self) -> PathBuf {
-        self.config.join("contexts")
+    /// `hats/`, the directory that holds one `<id>.toml` per hat.
+    pub fn hats_dir(&self) -> PathBuf {
+        self.config.join("hats")
     }
 
-    /// `{state_dir}` for one context.
+    /// `{state_dir}` for one hat: `hats/<id>` in the state directory.
     pub fn state_dir(&self, id: &str) -> PathBuf {
-        self.state.join("contexts").join(id)
+        self.state.join("hats").join(id)
     }
 
-    /// The file that holds the id of the focus context.
+    /// The file that holds the id of the focus hat.
     pub fn focus_file(&self) -> PathBuf {
         self.state.join("focus")
     }
 }
 
-/// Reads the focus context: the one context worn for the whole machine, set by the desktop app.
+/// Reads the focus hat: the one hat worn for the whole machine, set by the desktop app.
 /// A missing or unreadable file means none.
 pub fn read_focus(dirs: &Dirs) -> Option<String> {
     let text = fs::read_to_string(dirs.focus_file()).ok()?;
@@ -71,7 +69,7 @@ pub fn read_focus(dirs: &Dirs) -> Option<String> {
     is_valid_id(id).then(|| id.to_owned())
 }
 
-/// Sets the focus context, or clears it with `None`. Shells notice at their next prompt.
+/// Sets the focus hat, or clears it with `None`. Shells notice at their next prompt.
 pub fn write_focus(dirs: &Dirs, id: Option<&str>) -> Result<()> {
     let file = dirs.focus_file();
     let Some(id) = id else {
@@ -100,9 +98,9 @@ fn xdg_dir(var: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
-/// One context, loaded from `contexts/<id>.toml` and validated.
+/// One hat, loaded from `hats/<id>.toml` and validated.
 #[derive(Debug, Clone)]
-pub struct Context {
+pub struct Hat {
     pub id: String,
     pub name: String,
     /// `[match].paths` as absolute paths.
@@ -111,7 +109,7 @@ pub struct Context {
     pub env: BTreeMap<String, String>,
     /// The `[tools.<name>]` sections in file order, which is the order the tools run in.
     pub tools: Vec<ToolSection>,
-    /// The file this context was loaded from.
+    /// The file this hat was loaded from.
     pub file: PathBuf,
     pub state_dir: PathBuf,
     /// Changes whenever the file's text changes. The hook uses it to notice an edit.
@@ -126,7 +124,7 @@ pub struct ToolSection {
     pub config: serde_json::Value,
 }
 
-// The structs below are the TOML shape of a context file. `deny_unknown_fields` makes a
+// The structs below are the TOML shape of a hat file. `deny_unknown_fields` makes a
 // misspelled key an error.
 
 #[derive(Deserialize)]
@@ -139,7 +137,7 @@ struct SchemaProbe {
 struct RawFile {
     #[serde(rename = "schema")]
     _schema: i64,
-    context: RawMeta,
+    hat: RawMeta,
     #[serde(default, rename = "match")]
     matching: RawMatch,
     #[serde(default)]
@@ -162,8 +160,8 @@ struct RawMatch {
     paths: Vec<String>,
 }
 
-impl Context {
-    /// Reads and validates one context file.
+impl Hat {
+    /// Reads and validates one hat file.
     pub fn load(file: &Path, dirs: &Dirs) -> Result<Self> {
         let text = fs::read_to_string(file)
             .with_context(|| format!("failed to read {}", file.display()))?;
@@ -186,7 +184,7 @@ impl Context {
         }
 
         let raw: RawFile = toml::from_str(text)?;
-        let RawMeta { id, name } = raw.context;
+        let RawMeta { id, name } = raw.hat;
 
         if !is_valid_id(&id) {
             bail!("hat id `{id}` may only contain a-z, 0-9 and `-`");
@@ -241,7 +239,7 @@ impl Context {
     }
 }
 
-/// Whether `id` can be a context id: `a-z`, `0-9` and `-`, and not empty.
+/// Whether `id` can be a hat id: `a-z`, `0-9` and `-`, and not empty.
 pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && id
@@ -307,7 +305,7 @@ pub fn expand_tilde(value: &str, home: &Path) -> String {
     }
 }
 
-/// A context that is not a file yet. The Hatrack app fills one in from its "New hat" form.
+/// A hat that is not a file yet. The Hatrack app fills one in from its "New hat" form.
 ///
 /// A draft has no `[tools.*]` sections: a tool's settings are added to the file afterwards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -321,12 +319,12 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// The text of the context file. A section with nothing in it is left out.
+    /// The text of the hat file. A section with nothing in it is left out.
     pub fn to_toml(&self) -> String {
         let mut lines = vec![
             format!("schema = {SCHEMA_VERSION}"),
             String::new(),
-            "[context]".to_owned(),
+            "[hat]".to_owned(),
             format!("id = {}", toml_string(&self.id)),
             format!("name = {}", toml_string(&self.name)),
         ];
@@ -348,25 +346,25 @@ impl Draft {
 
     /// The file [`create`] writes.
     pub fn file(&self, dirs: &Dirs) -> PathBuf {
-        dirs.contexts_dir().join(format!("{}.toml", self.id))
+        dirs.hats_dir().join(format!("{}.toml", self.id))
     }
 
-    /// Reads the draft's text with the parser that reads context files, so a draft passes
+    /// Reads the draft's text with the parser that reads hat files, so a draft passes
     /// exactly when its file would load.
-    pub fn check(&self, dirs: &Dirs) -> Result<Context> {
-        Context::parse(&self.to_toml(), &self.file(dirs), dirs)
+    pub fn check(&self, dirs: &Dirs) -> Result<Hat> {
+        Hat::parse(&self.to_toml(), &self.file(dirs), dirs)
     }
 }
 
-/// Writes a draft as a new context file and returns the context it holds. It never replaces a
+/// Writes a draft as a new hat file and returns the hat it holds. It never replaces a
 /// file: an id that is taken is an error.
-pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Context> {
+pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Hat> {
     // Checked before anything is written, so a draft that would not load leaves no file behind.
-    let context = draft
+    let hat = draft
         .check(dirs)
         .with_context(|| format!("hat `{}` is not valid", draft.id))?;
 
-    let dir = dirs.contexts_dir();
+    let dir = dirs.hats_dir();
     fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
 
     // `create_new` makes "does not exist yet" and "create it" one step. A check followed by a
@@ -374,14 +372,14 @@ pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Context> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&context.file)
+        .open(&hat.file)
         .map_err(|err| match err.kind() {
-            io::ErrorKind::AlreadyExists => anyhow!("{} already exists", context.file.display()),
-            _ => anyhow!(err).context(format!("failed to create {}", context.file.display())),
+            io::ErrorKind::AlreadyExists => anyhow!("{} already exists", hat.file.display()),
+            _ => anyhow!(err).context(format!("failed to create {}", hat.file.display())),
         })?;
     file.write_all(draft.to_toml().as_bytes())
-        .with_context(|| format!("failed to write {}", context.file.display()))?;
-    Ok(context)
+        .with_context(|| format!("failed to write {}", hat.file.display()))?;
+    Ok(hat)
 }
 
 /// Writes `text` as a TOML string, with its quotes and escapes.
@@ -402,9 +400,9 @@ fn toml_key(key: &str) -> String {
     }
 }
 
-/// Lists the context files in `contexts/`, sorted by name. A missing directory is an empty list.
-pub fn context_files(dirs: &Dirs) -> Result<Vec<PathBuf>> {
-    let dir = dirs.contexts_dir();
+/// Lists the hat files in `hats/`, sorted by name. A missing directory is an empty list.
+pub fn hat_files(dirs: &Dirs) -> Result<Vec<PathBuf>> {
+    let dir = dirs.hats_dir();
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -424,39 +422,39 @@ pub fn context_files(dirs: &Dirs) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// The result of [`load_all`]: the contexts that are valid and the files that are not.
+/// The result of [`load_all`]: the hats that are valid and the files that are not.
 #[derive(Debug, Default)]
 pub struct Loaded {
     /// Sorted by id.
-    pub contexts: Vec<Context>,
+    pub hats: Vec<Hat>,
     /// One error per file that could not be loaded.
     pub errors: Vec<anyhow::Error>,
 }
 
-/// Loads every context file. One invalid file does not hide the others: the hook runs on every
+/// Loads every hat file. One invalid file does not hide the others: the hook runs on every
 /// prompt and has to keep working while a file is being edited.
 pub fn load_all(dirs: &Dirs) -> Result<Loaded> {
     let mut loaded = Loaded::default();
-    for file in context_files(dirs)? {
-        match Context::load(&file, dirs) {
-            Ok(context) => loaded.contexts.push(context),
+    for file in hat_files(dirs)? {
+        match Hat::load(&file, dirs) {
+            Ok(hat) => loaded.hats.push(hat),
             Err(err) => loaded.errors.push(err),
         }
     }
     Ok(loaded)
 }
 
-/// Which resolution rule picked a context.
+/// Which resolution rule picked a hat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "rule", rename_all = "snake_case")]
 pub enum Source {
-    /// `HAT_CONTEXT` is set in the shell.
+    /// `HAT_PIN` is set in the shell.
     Pin,
-    /// A `.hat.toml` in the current directory or an ancestor names the context.
+    /// A `.hat.toml` in the current directory or an ancestor names the hat.
     Marker { file: PathBuf },
     /// A `[match].paths` entry is the longest prefix of the current directory.
     Path { prefix: PathBuf },
-    /// Nothing more specific applies and this is the focus context, worn for the whole machine.
+    /// Nothing more specific applies and this is the focus hat, worn for the whole machine.
     Focus,
 }
 
@@ -471,60 +469,57 @@ impl fmt::Display for Source {
     }
 }
 
-/// A context and the rule that picked it. It borrows the context from the loaded list.
+/// A hat and the rule that picked it. It borrows the hat from the loaded list.
 #[derive(Debug)]
 pub struct Resolution<'a> {
-    pub context: &'a Context,
+    pub hat: &'a Hat,
     pub source: Source,
 }
 
-/// Picks the context for a shell: the pin, then a `.hat.toml`, then the longest path prefix,
-/// then the focus context.
+/// Picks the hat for a shell: the pin, then a `.hat.toml`, then the longest path prefix,
+/// then the focus hat.
 ///
-/// `pinned` is the value of `HAT_CONTEXT` and `focus` is what [`read_focus`] returned.
-/// `Ok(None)` means no context applies.
+/// `pinned` is the value of `HAT_PIN` and `focus` is what [`read_focus`] returned.
+/// `Ok(None)` means no hat applies.
 pub fn resolve<'a>(
-    contexts: &'a [Context],
+    hats: &'a [Hat],
     cwd: &Path,
     pinned: Option<&str>,
     focus: Option<&str>,
 ) -> Result<Option<Resolution<'a>>> {
     if let Some(id) = pinned {
-        let context =
-            find(contexts, id).with_context(|| format!("{PIN_VAR} names unknown hat `{id}`"))?;
+        let hat = find(hats, id).with_context(|| format!("{PIN_VAR} names unknown hat `{id}`"))?;
         return Ok(Some(Resolution {
-            context,
+            hat,
             source: Source::Pin,
         }));
     }
 
     if let Some(file) = find_marker(cwd) {
         let id = read_marker(&file)?;
-        let context = find(contexts, &id)
+        let hat = find(hats, &id)
             .with_context(|| format!("{} names unknown hat `{id}`", file.display()))?;
         return Ok(Some(Resolution {
-            context,
+            hat,
             source: Source::Marker { file },
         }));
     }
 
-    if let Some(resolution) = longest_prefix(contexts, cwd)? {
+    if let Some(resolution) = longest_prefix(hats, cwd)? {
         return Ok(Some(resolution));
     }
 
-    // The focus is ambient: it was set once, for every shell. A focus that names a context that
+    // The focus is ambient: it was set once, for every shell. A focus that names a hat that
     // no longer exists is ignored, where a stale pin or marker is an error.
-    Ok(focus
-        .and_then(|id| find(contexts, id))
-        .map(|context| Resolution {
-            context,
-            source: Source::Focus,
-        }))
+    Ok(focus.and_then(|id| find(hats, id)).map(|hat| Resolution {
+        hat,
+        source: Source::Focus,
+    }))
 }
 
-/// Looks a context up by id.
-pub fn find<'a>(contexts: &'a [Context], id: &str) -> Option<&'a Context> {
-    contexts.iter().find(|context| context.id == id)
+/// Looks a hat up by id.
+pub fn find<'a>(hats: &'a [Hat], id: &str) -> Option<&'a Hat> {
+    hats.iter().find(|hat| hat.id == id)
 }
 
 /// Returns the nearest `.hat.toml`, looking in `cwd` and then in each ancestor.
@@ -534,34 +529,34 @@ fn find_marker(cwd: &Path) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
-/// Reads the context id from a `.hat.toml`.
+/// Reads the hat id from a `.hat.toml`.
 ///
-/// The file comes from a repository, so it is untrusted: any key other than `context` is an
+/// The file comes from a repository, so it is untrusted: any key other than `hat` is an
 /// error.
 fn read_marker(file: &Path) -> Result<String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Marker {
-        context: String,
+        hat: String,
     }
 
     let text =
         fs::read_to_string(file).with_context(|| format!("failed to read {}", file.display()))?;
     let marker: Marker =
         toml::from_str(&text).with_context(|| format!("invalid {}", file.display()))?;
-    Ok(marker.context)
+    Ok(marker.hat)
 }
 
-fn longest_prefix<'a>(contexts: &'a [Context], cwd: &Path) -> Result<Option<Resolution<'a>>> {
-    let matches: Vec<(&Context, &PathBuf)> = contexts
+fn longest_prefix<'a>(hats: &'a [Hat], cwd: &Path) -> Result<Option<Resolution<'a>>> {
+    let matches: Vec<(&Hat, &PathBuf)> = hats
         .iter()
-        .flat_map(|context| context.paths.iter().map(move |path| (context, path)))
+        .flat_map(|hat| hat.paths.iter().map(move |path| (hat, path)))
         .filter(|(_, path)| cwd.starts_with(path))
         .collect();
 
     // Every match is a prefix of `cwd`, so the one with the most components is the longest and
     // two matches of the same length are the same path.
-    let Some(&(context, prefix)) = matches
+    let Some(&(hat, prefix)) = matches
         .iter()
         .max_by_key(|(_, path)| path.components().count())
     else {
@@ -570,18 +565,18 @@ fn longest_prefix<'a>(contexts: &'a [Context], cwd: &Path) -> Result<Option<Reso
 
     if let Some((other, _)) = matches
         .iter()
-        .find(|(other, path)| *path == prefix && other.id != context.id)
+        .find(|(other, path)| *path == prefix && other.id != hat.id)
     {
         bail!(
             "hats `{}` and `{}` both match {}; remove the path from one of them",
-            context.id,
+            hat.id,
             other.id,
             prefix.display()
         );
     }
 
     Ok(Some(Resolution {
-        context,
+        hat,
         source: Source::Path {
             prefix: prefix.clone(),
         },

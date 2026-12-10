@@ -1,4 +1,4 @@
-//! `hat ls`: every context, with the current one marked.
+//! `hat ls`: every hat, with the current one marked.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -12,8 +12,8 @@ use crate::printer::Printer;
 
 #[derive(Serialize)]
 struct Report<'a> {
-    contexts: Vec<Entry<'a>>,
-    /// Only for the human message when there are no contexts.
+    hats: Vec<Entry<'a>>,
+    /// Only for the human message when there are no hats.
     #[serde(skip)]
     dir: PathBuf,
 }
@@ -27,17 +27,17 @@ struct Entry<'a> {
 
 impl fmt::Display for Report<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.contexts.is_empty() {
+        if self.hats.is_empty() {
             return write!(f, "no hats in {}", self.dir.display());
         }
 
         let width = self
-            .contexts
+            .hats
             .iter()
             .map(|entry| entry.id.len())
             .max()
             .unwrap_or(0);
-        for (index, entry) in self.contexts.iter().enumerate() {
+        for (index, entry) in self.hats.iter().enumerate() {
             if index > 0 {
                 writeln!(f)?;
             }
@@ -52,20 +52,20 @@ pub(crate) fn run(printer: Printer) -> Result<ExitStatus> {
     let snapshot = Snapshot::capture()?;
     let current = snapshot
         .resolve()?
-        .map(|resolution| resolution.context.id.as_str());
+        .map(|resolution| resolution.hat.id.as_str());
 
-    let contexts = snapshot
-        .contexts
+    let hats = snapshot
+        .hats
         .iter()
-        .map(|context| Entry {
-            id: &context.id,
-            name: &context.name,
-            current: current == Some(context.id.as_str()),
+        .map(|hat| Entry {
+            id: &hat.id,
+            name: &hat.name,
+            current: current == Some(hat.id.as_str()),
         })
         .collect();
     printer.print(&Report {
-        contexts,
-        dir: snapshot.dirs.contexts_dir(),
+        hats,
+        dir: snapshot.dirs.hats_dir(),
     })?;
     Ok(ExitStatus::Success)
 }

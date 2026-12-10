@@ -1,6 +1,6 @@
 [package]
 name = "hat"
-description = "Switch a shell between company contexts"
+description = "Switch a shell between hats, one for each company or client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

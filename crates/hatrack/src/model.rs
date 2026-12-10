@@ -1,5 +1,5 @@
-//! What the app shows, as plain data, and what it can change: the focus context, a new context
-//! file and the color of a context.
+//! What the app shows, as plain data, and what it can change: the focus hat, a new hat
+//! file and the color of a hat.
 //!
 //! This module reads and writes through the `hat` library and knows nothing about gpui, so the
 //! views only lay out values that are already strings.
@@ -12,12 +12,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use hat::context::{self, Context, Dirs, Draft};
+use hat::hats::{self, Dirs, Draft, Hat};
 use hat::shell::{self, Assignment};
 use hat::tools;
 
-/// The colors contexts are told apart by. A context file has no color key: the app keeps the
-/// color picked for a context in its own file, and a context without one gets a color from
+/// The colors hats are told apart by. A hat file has no color key: the app keeps the
+/// color picked for a hat in its own file, and a hat without one gets a color from
 /// its id.
 pub const PALETTE: [u32; 8] = [
     0x00FF_7A59,
@@ -30,32 +30,32 @@ pub const PALETTE: [u32; 8] = [
     0x00A3_E635,
 ];
 
-/// Every context on this machine and the state around them.
+/// Every hat on this machine and the state around them.
 #[derive(Debug, Clone, Default)]
 pub struct Rack {
-    pub contexts: Vec<ContextCard>,
-    /// The id of the focus context: the one worn for the whole machine.
+    pub hats: Vec<HatCard>,
+    /// The id of the focus hat: the one worn for the whole machine.
     pub worn: Option<String>,
     /// Every `hat-<name>` executable on `PATH`.
     pub installed: Vec<InstalledTool>,
     /// Problems for the doctor card, one short line each.
     pub warnings: Vec<String>,
-    /// Where context files live, with `~` for the home directory.
-    pub contexts_dir: String,
+    /// Where hat files live, with `~` for the home directory.
+    pub hats_dir: String,
 }
 
 impl Rack {
-    /// The first palette color no context has, for a new context to start with.
+    /// The first palette color no hat has, for a new hat to start with.
     pub fn free_color(&self) -> u32 {
         PALETTE
             .into_iter()
-            .find(|color| self.contexts.iter().all(|context| context.color != *color))
+            .find(|color| self.hats.iter().all(|hat| hat.color != *color))
             .unwrap_or(PALETTE[0])
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct ContextCard {
+pub struct HatCard {
     pub id: String,
     pub name: String,
     /// `0xRRGGBB`.
@@ -104,35 +104,35 @@ pub fn load() -> Rack {
             };
         }
     };
-    let contexts_dir = shorten(&dirs.contexts_dir(), &dirs.home);
+    let hats_dir = shorten(&dirs.hats_dir(), &dirs.home);
 
-    let loaded = match context::load_all(&dirs) {
+    let loaded = match hats::load_all(&dirs) {
         Ok(loaded) => loaded,
         Err(err) => {
             return Rack {
                 warnings: vec![format!("{err:#}")],
-                contexts_dir,
+                hats_dir,
                 ..Rack::default()
             };
         }
     };
 
-    // Picked colors are counted as taken first, so a context without one does not get the
-    // color another context was given by hand.
+    // Picked colors are counted as taken first, so a hat without one does not get the
+    // color another hat was given by hand.
     let picked = read_colors(&dirs);
     let mut taken: Vec<u32> = loaded
-        .contexts
+        .hats
         .iter()
-        .filter_map(|context| picked.get(&context.id).copied())
+        .filter_map(|hat| picked.get(&hat.id).copied())
         .collect();
-    let mut contexts: Vec<ContextCard> = Vec::with_capacity(loaded.contexts.len());
-    for context in &loaded.contexts {
-        let color = picked.get(&context.id).copied().unwrap_or_else(|| {
-            let color = color_for(&context.id, &taken);
+    let mut hats: Vec<HatCard> = Vec::with_capacity(loaded.hats.len());
+    for hat in &loaded.hats {
+        let color = picked.get(&hat.id).copied().unwrap_or_else(|| {
+            let color = color_for(&hat.id, &taken);
             taken.push(color);
             color
         });
-        contexts.push(card(context, color, &dirs.home));
+        hats.push(card(hat, color, &dirs.home));
     }
 
     // An error is several lines with a TOML excerpt; the card has room for the first.
@@ -146,21 +146,21 @@ pub fn load() -> Rack {
             )
         })
         .collect();
-    for context in &contexts {
-        for tool in context.tools.iter().filter(|tool| tool.location.is_none()) {
+    for hat in &hats {
+        for tool in hat.tools.iter().filter(|tool| tool.location.is_none()) {
             warnings.push(format!(
                 "{} is not on PATH, for {}",
-                tool.executable, context.name
+                tool.executable, hat.name
             ));
         }
     }
 
-    // Only a tool that some context names is run, even for its version. That is the rule the
-    // CLI follows: a context file you wrote is what makes `hat-<name>` trusted.
+    // Only a tool that some hat names is run, even for its version. That is the rule the
+    // CLI follows: a hat file you wrote is what makes `hat-<name>` trusted.
     let named: BTreeSet<&str> = loaded
-        .contexts
+        .hats
         .iter()
-        .flat_map(|context| context.tools.iter().map(|tool| tool.name.as_str()))
+        .flat_map(|hat| hat.tools.iter().map(|tool| tool.name.as_str()))
         .collect();
     let installed = tools::installed()
         .into_iter()
@@ -174,22 +174,22 @@ pub fn load() -> Rack {
         })
         .collect();
 
-    // A focus that names a context that is gone counts as none, as it does for the shell.
-    let worn = context::read_focus(&dirs).filter(|id| contexts.iter().any(|card| &card.id == id));
+    // A focus that names a hat that is gone counts as none, as it does for the shell.
+    let worn = hats::read_focus(&dirs).filter(|id| hats.iter().any(|card| &card.id == id));
 
     Rack {
-        contexts,
+        hats,
         worn,
         installed,
         warnings,
-        contexts_dir,
+        hats_dir,
     }
 }
 
-/// Wears a context for the whole machine, or takes it off with `None`.
+/// Wears a hat for the whole machine, or takes it off with `None`.
 pub fn wear(id: Option<&str>) -> Result<(), String> {
     let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
-    context::write_focus(&dirs, id).map_err(|err| format!("{err:#}"))
+    hats::write_focus(&dirs, id).map_err(|err| format!("{err:#}"))
 }
 
 /// What the "New hat" form holds, as typed.
@@ -215,9 +215,9 @@ pub struct Review {
     /// What is wrong with each path row. The two lists are as long as the form's.
     pub paths: Vec<Option<String>>,
     pub env: Vec<Option<String>>,
-    /// A problem that belongs to no field: what the context file parser said.
+    /// A problem that belongs to no field: what the hat file parser said.
     pub other: Option<String>,
-    /// Paths that lie inside another context's path or around it. That is allowed, and the
+    /// Paths that lie inside another hat's path or around it. That is allowed, and the
     /// longest path decides, so these are notes.
     pub nested: Vec<String>,
     /// Whether the name and the id are filled in.
@@ -235,8 +235,8 @@ impl Review {
     }
 }
 
-/// Checks a form against the rules `hat` has for a context file and against the contexts that
-/// exist. It runs on every key press, so it reads no context files; `rack` has them.
+/// Checks a form against the rules `hat` has for a hat file and against the hats that
+/// exist. It runs on every key press, so it reads no hat files; `rack` has them.
 pub fn review(form: &Form, rack: &Rack) -> Review {
     let dirs = match Dirs::from_env() {
         Ok(dirs) => dirs,
@@ -259,14 +259,14 @@ pub fn review(form: &Form, rack: &Rack) -> Review {
 
     if !draft.id.is_empty() {
         let file = draft.file(&dirs);
-        if !context::is_valid_id(&draft.id) {
+        if !hats::is_valid_id(&draft.id) {
             review.id = Some("An id may only contain a-z, 0-9 and dashes.".to_owned());
         } else if file.exists() {
-            // The file is asked for, not the list of contexts: a file that does not parse is
+            // The file is asked for, not the list of hats: a file that does not parse is
             // not in the list and still has the name.
             review.id = Some(format!(
                 "{}.toml already exists in {}.",
-                draft.id, rack.contexts_dir
+                draft.id, rack.hats_dir
             ));
         }
         review.file = shorten(&file, &dirs.home);
@@ -279,17 +279,17 @@ pub fn review(form: &Form, rack: &Rack) -> Review {
         }
         draft.paths.push(typed.to_owned());
 
-        let path = PathBuf::from(context::expand_tilde(typed, &dirs.home));
+        let path = PathBuf::from(hats::expand_tilde(typed, &dirs.home));
         if !path.is_absolute() {
             review.paths[row] = Some(format!("{typed} must be absolute or start with ~."));
             continue;
         }
         // The same rebuild the parser does, which drops a trailing slash.
         let path: PathBuf = path.components().collect();
-        for other in &rack.contexts {
+        for other in &rack.hats {
             for theirs in &other.match_paths {
                 if *theirs == path {
-                    // Two contexts with one path is the case `hat` cannot decide.
+                    // Two hats with one path is the case `hat` cannot decide.
                     review.paths[row] = Some(format!("{typed} already selects {}.", other.name));
                 } else if theirs.starts_with(&path) {
                     review.nested.push(format!(
@@ -361,15 +361,15 @@ pub fn slug(name: &str) -> String {
     id.trim_end_matches('-').to_owned()
 }
 
-/// Writes a new context file. It does not replace a file that exists.
+/// Writes a new hat file. It does not replace a file that exists.
 pub fn create(draft: &Draft) -> Result<(), String> {
     let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
-    context::create(&dirs, draft)
+    hats::create(&dirs, draft)
         .map(|_| ())
         .map_err(|err| shorten_text(&format!("{err:#}"), &dirs.home))
 }
 
-/// Remembers the color picked for a context.
+/// Remembers the color picked for a hat.
 pub fn set_color(id: &str, color: u32) -> Result<(), String> {
     let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
     let mut colors = read_colors(&dirs);
@@ -389,7 +389,7 @@ pub fn set_color(id: &str, color: u32) -> Result<(), String> {
     fs::rename(&temp, &file).map_err(failed)
 }
 
-/// Shows a path the way it is written in a context file, with `~` for the home directory.
+/// Shows a path the way it is written in a hat file, with `~` for the home directory.
 pub fn tilde(path: &Path) -> String {
     match Dirs::from_env() {
         Ok(dirs) => shorten(path, &dirs.home),
@@ -397,7 +397,7 @@ pub fn tilde(path: &Path) -> String {
     }
 }
 
-/// The app's own file: the color picked for each context, as `{"<id>": "#RRGGBB"}`. It is
+/// The app's own file: the color picked for each hat, as `{"<id>": "#RRGGBB"}`. It is
 /// state, next to the focus file, because it is about this machine's app and not about `hat`.
 fn colors_file(dirs: &Dirs) -> PathBuf {
     dirs.state.join("colors.json")
@@ -419,8 +419,8 @@ fn read_colors(dirs: &Dirs) -> BTreeMap<String, u32> {
         .collect()
 }
 
-fn card(context: &Context, color: u32, home: &Path) -> ContextCard {
-    let tools = context
+fn card(hat: &Hat, color: u32, home: &Path) -> HatCard {
+    let tools = hat
         .tools
         .iter()
         .map(|section| {
@@ -435,20 +435,16 @@ fn card(context: &Context, color: u32, home: &Path) -> ContextCard {
         })
         .collect();
 
-    ContextCard {
-        id: context.id.clone(),
-        name: context.name.clone(),
+    HatCard {
+        id: hat.id.clone(),
+        name: hat.name.clone(),
         color,
-        file: context.file.clone(),
-        file_name: format!("{}.toml", context.id),
-        fingerprint: context.fingerprint.chars().take(8).collect(),
-        paths: context
-            .paths
-            .iter()
-            .map(|path| shorten(path, home))
-            .collect(),
-        match_paths: context.paths.clone(),
-        env: context
+        file: hat.file.clone(),
+        file_name: format!("{}.toml", hat.id),
+        fingerprint: hat.fingerprint.chars().take(8).collect(),
+        paths: hat.paths.iter().map(|path| shorten(path, home)).collect(),
+        match_paths: hat.paths.clone(),
+        env: hat
             .env
             .iter()
             .map(|(name, value)| (name.clone(), shorten_text(value, home)))
@@ -457,8 +453,8 @@ fn card(context: &Context, color: u32, home: &Path) -> ContextCard {
     }
 }
 
-/// Picks a palette color for a context. It starts from a position worked out from the id, so
-/// a context tends to keep its color, and moves on while the color is `taken` by another one.
+/// Picks a palette color for a hat. It starts from a position worked out from the id, so
+/// a hat tends to keep its color, and moves on while the color is `taken` by another one.
 fn color_for(id: &str, taken: &[u32]) -> u32 {
     let start = id.bytes().fold(0usize, |sum, byte| {
         sum.wrapping_mul(31).wrapping_add(byte.into())
@@ -466,7 +462,7 @@ fn color_for(id: &str, taken: &[u32]) -> u32 {
     (0..PALETTE.len())
         .map(|step| PALETTE[(start + step) % PALETTE.len()])
         .find(|color| !taken.contains(color))
-        // More contexts than colors: sharing one is all that is left.
+        // More hats than colors: sharing one is all that is left.
         .unwrap_or(PALETTE[start % PALETTE.len()])
 }
 
@@ -514,7 +510,7 @@ fn flatten(prefix: &str, value: &serde_json::Value, home: &Path, rows: &mut Vec<
     }
 }
 
-/// Shows a path with `~` for the home directory, as the user writes it in a context file.
+/// Shows a path with `~` for the home directory, as the user writes it in a hat file.
 fn shorten(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),

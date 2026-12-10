@@ -3,8 +3,8 @@
 //! Stdout is only ever shell code, written once at the end. Every message for the user goes to
 //! stderr. If this command fails before that write, the shell stays as it was.
 //!
-//! The shell's environment always follows what the context files say right now. A context that
-//! cannot be applied, and a resolution that fails, both leave the shell with no context
+//! The shell's environment always follows what the hat files say right now. A hat that
+//! cannot be applied, and a resolution that fails, both leave the shell with no hat
 //! variables and a message; the state remembers what was reported so the next prompt is quiet.
 
 use std::env;
@@ -15,16 +15,16 @@ use anyhow::{Context as _, Result, bail};
 
 use crate::ExitStatus;
 use crate::args::ExportAction;
-use crate::context::{self, Context, Dirs, PIN_VAR};
+use crate::hats::{self, Dirs, Hat, PIN_VAR};
 use crate::shell::{self, Applied, AppliedTool, Assignment, Op, Shell, State, Target};
 use crate::tools::{self, EnvDelta};
 
 pub(crate) fn run(shell: Shell, action: Option<ExportAction>) -> Result<ExitStatus> {
     let dirs = Dirs::from_env()?;
     let cwd = env::current_dir().context("could not determine the current directory")?;
-    let loaded = context::load_all(&dirs)?;
+    let loaded = hats::load_all(&dirs)?;
 
-    // A missing or unreadable state means this shell has no context.
+    // A missing or unreadable state means this shell has no hat.
     let known = env::var(shell::STATE_VAR)
         .ok()
         .as_deref()
@@ -36,7 +36,7 @@ pub(crate) fn run(shell: Shell, action: Option<ExportAction>) -> Result<ExitStat
     let explicit = action.is_some();
     let pin = match action {
         Some(ExportAction::Wear { id }) => {
-            if context::find(&loaded.contexts, &id).is_none() {
+            if hats::find(&loaded.hats, &id).is_none() {
                 for err in &loaded.errors {
                     eprintln!("hat: warning: {}", format!("{err:#}").trim_end());
                 }
@@ -54,36 +54,35 @@ pub(crate) fn run(shell: Shell, action: Option<ExportAction>) -> Result<ExitStat
         .iter()
         .map(|err| format!("{err:#}").trim_end().to_owned())
         .collect();
-    let focus = context::read_focus(&dirs);
-    let resolution =
-        match context::resolve(&loaded.contexts, &cwd, pin.as_deref(), focus.as_deref()) {
-            Ok(resolution) => resolution,
-            Err(err) => {
-                problems.push(format!("{err:#}"));
-                None
-            }
-        };
-    let reported = (!problems.is_empty()).then(|| context::fingerprint(&problems.join("\n")));
+    let focus = hats::read_focus(&dirs);
+    let resolution = match hats::resolve(&loaded.hats, &cwd, pin.as_deref(), focus.as_deref()) {
+        Ok(resolution) => resolution,
+        Err(err) => {
+            problems.push(format!("{err:#}"));
+            None
+        }
+    };
+    let reported = (!problems.is_empty()).then(|| hats::fingerprint(&problems.join("\n")));
     let wanted = resolution.as_ref().map(|resolution| Applied {
-        id: resolution.context.id.clone(),
-        fingerprint: resolution.context.fingerprint.clone(),
+        id: resolution.hat.id.clone(),
+        fingerprint: resolution.hat.fingerprint.clone(),
     });
 
-    // `wear` and `off` always report and always re-apply; that is the way to retry a context
+    // `wear` and `off` always report and always re-apply; that is the way to retry a hat
     // after fixing a tool. The prompt hook reports a problem once and does nothing when the
-    // context is the one already applied.
+    // hat is the one already applied.
     if explicit || reported != old.reported {
         for problem in &problems {
             eprintln!("hat: {problem}");
         }
     }
 
-    let plan = if !explicit && !first_run && wanted == old.context {
+    let plan = if !explicit && !first_run && wanted == old.hat {
         if reported == old.reported {
             // The fast path, taken on almost every prompt: nothing to print.
             return Ok(ExitStatus::Success);
         }
-        // Only the problems changed. The context stays applied as it is.
+        // Only the problems changed. The hat stays applied as it is.
         shell::Plan {
             ops: Vec::new(),
             state: old.with_reported(reported),
@@ -92,9 +91,9 @@ pub(crate) fn run(shell: Shell, action: Option<ExportAction>) -> Result<ExitStat
     } else {
         deactivate_all(&old.tools);
         let target = if let Some(resolution) = &resolution {
-            enter(resolution.context, &cwd, wanted, reported)
+            enter(resolution.hat, &cwd, wanted, reported)
         } else {
-            if let Some(left) = &old.context {
+            if let Some(left) = &old.hat {
                 eprintln!("hat: took off {}", left.id);
             }
             Target {
@@ -144,26 +143,21 @@ fn deactivate_all(applied: &[AppliedTool]) {
     }
 }
 
-/// Runs the context's tools and builds the target for it.
+/// Runs the hat's tools and builds the target for it.
 ///
 /// A missing or failing tool is reported and skipped. A conflict between sources, or a variable
-/// that cannot be exported, fails the whole context: the target then carries the error and no
+/// that cannot be exported, fails the whole hat: the target then carries the error and no
 /// variables.
-fn enter(
-    context: &Context,
-    cwd: &Path,
-    applied: Option<Applied>,
-    reported: Option<String>,
-) -> Target {
+fn enter(hat: &Hat, cwd: &Path, applied: Option<Applied>, reported: Option<String>) -> Target {
     let env = EnvDelta {
-        set: context.env.clone(),
+        set: hat.env.clone(),
         unset: Vec::new(),
     };
     let mut deltas = vec![("env".to_owned(), env)];
     let mut activated = Vec::new();
     let mut summaries = Vec::new();
 
-    for section in &context.tools {
+    for section in &hat.tools {
         let name = &section.name;
         let Some(exe) = tools::find_executable(name) else {
             let exe = tools::executable_name(name);
@@ -173,12 +167,12 @@ fn enter(
 
         let input = tools::Input {
             version: tools::CONTRACT_VERSION,
-            context: tools::ContextRef {
-                id: context.id.clone(),
-                name: context.name.clone(),
+            hat: tools::HatRef {
+                id: hat.id.clone(),
+                name: hat.name.clone(),
             },
             config: section.config.clone(),
-            state_dir: context.state_dir.clone(),
+            state_dir: hat.state_dir.clone(),
             cwd: cwd.to_path_buf(),
         };
         let output = serde_json::to_value(&input)
@@ -214,12 +208,12 @@ fn enter(
 
     match vars {
         Ok(vars) => {
-            eprintln!("hat: wearing {} ({})", context.id, context.name);
+            eprintln!("hat: wearing {} ({})", hat.id, hat.name);
             for summary in summaries {
                 eprintln!("hat:   {summary}");
             }
             Target {
-                context: applied,
+                hat: applied,
                 error: None,
                 reported,
                 tools: activated,
@@ -229,9 +223,9 @@ fn enter(
         Err(err) => {
             deactivate_all(&activated);
             let error = format!("{err:#}");
-            eprintln!("hat: cannot apply {}: {error}", context.id);
+            eprintln!("hat: cannot apply {}: {error}", hat.id);
             Target {
-                context: applied,
+                hat: applied,
                 error: Some(error),
                 reported,
                 ..Target::default()

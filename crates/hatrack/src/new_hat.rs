@@ -1,8 +1,8 @@
-//! The "New hat" form: a name, an id, a color, the paths that select the context and the
+//! The "New hat" form: a name, an id, a color, the paths that select the hat and the
 //! variables it sets, next to the file they make.
 //!
 //! The form has no settings for tools. A tool's settings are a `[tools.<name>]` section the
-//! tool defines, and they belong to a context that exists: its page shows them.
+//! tool defines, and they belong to a hat that exists: its page shows them.
 //!
 //! The form is its own view. It tells the window what happened with a [`FormEvent`] and the
 //! window decides what to show next.
@@ -23,11 +23,11 @@ use crate::theme::{
 use crate::view::{button, dot, mono, primary_button, square};
 
 actions!(
-    new_context,
+    new_hat,
     [Cancel, Create, CreateAndWear, FocusNext, FocusPrevious]
 );
 
-const KEY_CONTEXT: &str = "NewContext";
+const KEY_CONTEXT: &str = "NewHat";
 
 /// Below this window width the preview goes under the fields.
 const WIDE: f32 = 900.;
@@ -46,7 +46,7 @@ pub fn bind_keys(cx: &mut App) {
 /// How the form ended.
 pub enum FormEvent {
     Cancelled,
-    /// The context file was written.
+    /// The hat file was written.
     Created {
         id: String,
         color: u32,
@@ -54,8 +54,8 @@ pub enum FormEvent {
     },
 }
 
-pub struct NewContextForm {
-    /// The contexts that exist, to check the form against.
+pub struct NewHatForm {
+    /// The hats that exist, to check the form against.
     rack: Rack,
     name: Entity<TextInput>,
     id: Entity<TextInput>,
@@ -72,9 +72,9 @@ pub struct NewContextForm {
     error: Option<String>,
 }
 
-impl EventEmitter<FormEvent> for NewContextForm {}
+impl EventEmitter<FormEvent> for NewHatForm {}
 
-impl NewContextForm {
+impl NewHatForm {
     pub fn new(rack: Rack, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let name = cx.new(|cx| TextInput::new("Acme Corp", cx));
         let id = cx.new(|cx| TextInput::new("acme-corp", cx).mono());
@@ -102,7 +102,7 @@ impl NewContextForm {
         form
     }
 
-    /// Takes the contexts as they are now. The window re-reads them when it becomes active,
+    /// Takes the hats as they are now. The window re-reads them when it becomes active,
     /// and a file made meanwhile can take the id or a path this form holds.
     pub fn set_rack(&mut self, rack: Rack, cx: &mut Context<'_, Self>) {
         self.rack = rack;
@@ -206,7 +206,7 @@ impl NewContextForm {
     }
 
     fn save(&mut self, wear: bool, cx: &mut Context<'_, Self>) {
-        // The check may be from before another program wrote a context file.
+        // The check may be from before another program wrote a hat file.
         self.refresh(cx);
         if !self.review.can_save() {
             return;
@@ -248,7 +248,7 @@ impl NewContextForm {
 
     fn header(&self, cx: &mut Context<'_, Self>) -> Div {
         let file = if self.review.file.is_empty() {
-            format!("writes {}/<id>.toml", self.rack.contexts_dir)
+            format!("writes {}/<id>.toml", self.rack.hats_dir)
         } else {
             format!("writes {}", self.review.file)
         };
@@ -600,7 +600,7 @@ impl NewContextForm {
     }
 }
 
-impl Render for NewContextForm {
+impl Render for NewHatForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let wide = f32::from(window.viewport_size().width) >= WIDE;
 
@@ -654,7 +654,7 @@ impl Render for NewContextForm {
                     .child(self.header(cx))
                     .child(
                         div()
-                            .id("new-context-body")
+                            .id("new-hat-body")
                             .flex_1()
                             .min_h(px(0.))
                             .overflow_y_scroll()

@@ -1,4 +1,4 @@
-//! `hat why`: which resolution rule picked the context and which section set each variable.
+//! `hat why`: which resolution rule picked the hat and which section set each variable.
 //!
 //! The rule is worked out fresh. The variables come from the state the hook keeps in this
 //! shell's environment, which this process inherits.
@@ -9,25 +9,25 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-use super::{ContextRef, Snapshot};
+use super::{HatRef, Snapshot};
 use crate::ExitStatus;
-use crate::context::{MARKER_FILE, PIN_VAR, Source};
+use crate::hats::{MARKER_FILE, PIN_VAR, Source};
 use crate::printer::Printer;
 use crate::shell::{STATE_VAR, State};
 
 #[derive(Serialize)]
 struct Report<'a> {
     cwd: &'a Path,
-    context: Option<ContextRef<'a>>,
+    hat: Option<HatRef<'a>>,
     source: Option<Source>,
-    /// The context file.
+    /// The hat file.
     file: Option<&'a Path>,
     state_dir: Option<&'a Path>,
     /// Whether the hook is loaded in this shell.
     hook: bool,
-    /// Whether this shell's environment is the one `context` asks for.
+    /// Whether this shell's environment is the one the hat asks for.
     applied: bool,
-    /// Why applying `context` failed.
+    /// Why applying the hat failed.
     error: Option<&'a str>,
     /// The variables hat has set in this shell.
     vars: Vec<VarLine<'a>>,
@@ -39,7 +39,7 @@ struct Report<'a> {
 #[derive(Serialize)]
 struct VarLine<'a> {
     name: &'a str,
-    /// The context file section that set it: `env` or `tools.<name>`.
+    /// The hat file section that set it: `env` or `tools.<name>`.
     by: &'a str,
     /// `null` when hat unset the variable.
     value: Option<&'a str>,
@@ -47,9 +47,9 @@ struct VarLine<'a> {
 
 impl fmt::Display for Report<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (&self.context, &self.source, self.file, self.state_dir) {
-            (Some(context), Some(source), Some(file), Some(state_dir)) => {
-                writeln!(f, "hat      {} ({})", context.id, context.name)?;
+        match (&self.hat, &self.source, self.file, self.state_dir) {
+            (Some(hat), Some(source), Some(file), Some(state_dir)) => {
+                writeln!(f, "hat      {} ({})", hat.id, hat.name)?;
                 writeln!(f, "rule     {source}")?;
                 writeln!(f, "file     {}", file.display())?;
                 write!(f, "state    {}", state_dir.display())?;
@@ -106,8 +106,8 @@ pub(crate) fn run(printer: Printer) -> Result<ExitStatus> {
 
     let wanted = resolution
         .as_ref()
-        .map(|resolution| resolution.context.id.as_str());
-    let in_shell = state.context.as_ref().map(|applied| applied.id.as_str());
+        .map(|resolution| resolution.hat.id.as_str());
+    let in_shell = state.hat.as_ref().map(|applied| applied.id.as_str());
     let applied = hook && wanted == in_shell && state.error.is_none();
 
     let note = if !hook {
@@ -138,15 +138,15 @@ pub(crate) fn run(printer: Printer) -> Result<ExitStatus> {
         })
         .collect();
 
-    let context = resolution.as_ref().map(|resolution| resolution.context);
+    let hat = resolution.as_ref().map(|resolution| resolution.hat);
     let report = Report {
         cwd: &snapshot.cwd,
-        context: context.map(Into::into),
+        hat: hat.map(Into::into),
         source: resolution
             .as_ref()
             .map(|resolution| resolution.source.clone()),
-        file: context.map(|context| context.file.as_path()),
-        state_dir: context.map(|context| context.state_dir.as_path()),
+        file: hat.map(|hat| hat.file.as_path()),
+        state_dir: hat.map(|hat| hat.state_dir.as_path()),
         hook,
         applied,
         error: state.error.as_deref(),

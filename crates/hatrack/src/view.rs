@@ -1,5 +1,5 @@
-//! The main window: a title bar, the sidebar, and the selected context or the "No hat" page.
-//! While a context is being made, the "New hat" form takes the place of both.
+//! The main window: a title bar, the sidebar, and the selected hat or the "No hat" page.
+//! While a hat is being made, the "New hat" form takes the place of both.
 //!
 //! gpui redraws by calling `render` again. The view keeps its data and the selection; every
 //! element is rebuilt from those on each call, so there is nothing to keep in sync by hand.
@@ -9,13 +9,13 @@ use gpui::{
     SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
 
-use crate::model::{self, ContextCard, Rack, ToolCard};
-use crate::new_context::{FormEvent, NewContextForm};
+use crate::model::{self, HatCard, Rack, ToolCard};
+use crate::new_hat::{FormEvent, NewHatForm};
 use crate::theme::{
     BORDER, BUTTON, CARD, CARD_BORDER, CHROME, DIVIDER, GLYPH, GLYPH_BORDER, HOVER, IDLE, MUTED,
     OK, ON_COLOR, PANEL, SELECTED, TEXT, TEXT_CHIP, TEXT_SOFT, WARNING, WINDOW, c,
 };
-use crate::{CloseWindow, NewContext, Reload};
+use crate::{CloseWindow, NewHat, Reload};
 
 /// The font for paths, variables and commands. macOS ships it; Linux and Windows will need
 /// their own.
@@ -28,18 +28,18 @@ const GRID_GAP: f32 = 12.;
 
 pub struct RackView {
     rack: Rack,
-    /// The id of the context on show. `None` shows the "No hat" page.
+    /// The id of the hat on show. `None` shows the "No hat" page.
     selected: Option<String>,
     /// Why the last wear or take off failed.
     error: Option<String>,
     /// The "New hat" form, while it is open.
-    form: Option<Entity<NewContextForm>>,
+    form: Option<Entity<NewHatForm>>,
     focus: FocusHandle,
 }
 
 impl RackView {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        // Context files are edited outside the app, so coming back to the window re-reads them.
+        // Hat files are edited outside the app, so coming back to the window re-reads them.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.reload(cx);
@@ -71,17 +71,17 @@ impl RackView {
         cx.notify();
     }
 
-    fn selected(&self) -> Option<&ContextCard> {
+    fn selected(&self) -> Option<&HatCard> {
         let id = self.selected.as_ref()?;
-        self.rack.contexts.iter().find(|context| &context.id == id)
+        self.rack.hats.iter().find(|hat| &hat.id == id)
     }
 
-    fn worn(&self) -> Option<&ContextCard> {
+    fn worn(&self) -> Option<&HatCard> {
         let id = self.rack.worn.as_ref()?;
-        self.rack.contexts.iter().find(|context| &context.id == id)
+        self.rack.hats.iter().find(|hat| &hat.id == id)
     }
 
-    /// Wears a context for the whole machine, or takes the worn one off with `None`.
+    /// Wears a hat for the whole machine, or takes the worn one off with `None`.
     fn wear(&mut self, id: Option<String>, cx: &mut Context<'_, Self>) {
         self.error = model::wear(id.as_deref()).err();
         if self.error.is_none() {
@@ -97,7 +97,7 @@ impl RackView {
             return;
         }
         let rack = self.rack.clone();
-        let form = cx.new(|cx| NewContextForm::new(rack, window, cx));
+        let form = cx.new(|cx| NewHatForm::new(rack, window, cx));
         // `subscribe_in` is `subscribe` for a handler that also needs the window.
         cx.subscribe_in(&form, window, Self::form_ended).detach();
         self.form = Some(form);
@@ -106,7 +106,7 @@ impl RackView {
 
     fn form_ended(
         &mut self,
-        _: &Entity<NewContextForm>,
+        _: &Entity<NewHatForm>,
         event: &FormEvent,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -118,7 +118,7 @@ impl RackView {
 
         if let FormEvent::Created { id, color, wear } = event {
             // The file exists by now. A color or a focus that cannot be saved is shown in the
-            // doctor card and the new context is shown all the same.
+            // doctor card and the new hat is shown all the same.
             let color = model::set_color(id, *color).err();
             let worn = wear.then(|| model::wear(Some(id)).err()).flatten();
             self.error = color.or(worn);
@@ -127,7 +127,7 @@ impl RackView {
         self.reload(cx);
     }
 
-    /// Cmd-1 to Cmd-9 show the context in that position.
+    /// Cmd-1 to Cmd-9 show the hat in that position.
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         if self.form.is_some() {
             return;
@@ -139,9 +139,9 @@ impl RackView {
             .ok()
             .filter(|n| (1..=9).contains(n));
         if let (true, Some(position)) = (keystroke.modifiers.platform, position)
-            && let Some(context) = self.rack.contexts.get(position - 1)
+            && let Some(hat) = self.rack.hats.get(position - 1)
         {
-            self.selected = Some(context.id.clone());
+            self.selected = Some(hat.id.clone());
             cx.notify();
         }
     }
@@ -149,7 +149,7 @@ impl RackView {
     /// The title bar is drawn by the app; macOS only adds the three window buttons on top.
     fn titlebar(&self) -> impl IntoElement + use<> {
         let (color, label) = match self.worn() {
-            Some(context) => (context.color, format!("wearing {}", context.id)),
+            Some(hat) => (hat.color, format!("wearing {}", hat.id)),
             None => (IDLE, "no hat".to_owned()),
         };
 
@@ -179,19 +179,14 @@ impl RackView {
             .child(mono(label, 12.).text_color(c(MUTED)))
     }
 
-    /// One context in the sidebar: its color, name, the ON badge when worn, and its key.
-    fn context_row(
-        &self,
-        index: usize,
-        context: &ContextCard,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let id = context.id.clone();
-        let is_selected = self.selected.as_ref() == Some(&context.id);
-        let is_worn = self.rack.worn.as_ref() == Some(&context.id);
+    /// One hat in the sidebar: its color, name, the ON badge when worn, and its key.
+    fn hat_row(&self, index: usize, hat: &HatCard, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+        let id = hat.id.clone();
+        let is_selected = self.selected.as_ref() == Some(&hat.id);
+        let is_worn = self.rack.worn.as_ref() == Some(&hat.id);
 
         div()
-            .id(("context", index))
+            .id(("hat", index))
             .h(px(36.))
             .px(px(10.))
             .rounded(px(6.))
@@ -206,14 +201,14 @@ impl RackView {
                 this.selected = Some(id.clone());
                 cx.notify();
             }))
-            .child(square(10., 3., context.color))
+            .child(square(10., 3., hat.color))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(context.name.clone()),
+                    .child(hat.name.clone()),
             )
             .when(is_worn, |row| {
                 row.child(
@@ -221,7 +216,7 @@ impl RackView {
                         .px(px(6.))
                         .py(px(2.))
                         .rounded(px(4.))
-                        .bg(c(context.color))
+                        .bg(c(hat.color))
                         .text_color(c(ON_COLOR))
                         .text_size(px(10.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -235,12 +230,12 @@ impl RackView {
     }
 
     fn sidebar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
-        let contexts = self
+        let hats = self
             .rack
-            .contexts
+            .hats
             .iter()
             .enumerate()
-            .map(|(index, context)| self.context_row(index, context, cx))
+            .map(|(index, hat)| self.hat_row(index, hat, cx))
             .collect::<Vec<_>>();
 
         let installed = self.rack.installed.iter().map(|tool| {
@@ -291,10 +286,10 @@ impl RackView {
                             .flex_col()
                             .gap(px(2.))
                             .child(sidebar_label("Hats"))
-                            .children(contexts)
+                            .children(hats)
                             .child(
                                 div()
-                                    .id("new-context")
+                                    .id("new-hat")
                                     .h(px(36.))
                                     .px(px(10.))
                                     .rounded(px(6.))
@@ -307,7 +302,7 @@ impl RackView {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_form(window, cx);
                                     }))
-                                    // As wide as a context's color square, so the labels line up.
+                                    // As wide as a hat's color square, so the labels line up.
                                     .child(div().w(px(10.)).flex().justify_center().child("+"))
                                     .child("New hat")
                                     .child(div().flex_1())
@@ -339,7 +334,7 @@ impl RackView {
     fn doctor(&self) -> Div {
         let warnings: Vec<&String> = self.error.iter().chain(&self.rack.warnings).collect();
         let (color, title, body) = if warnings.is_empty() {
-            let count = self.rack.contexts.len();
+            let count = self.rack.hats.len();
             let noun = if count == 1 { "hat" } else { "hats" };
             (
                 OK,
@@ -411,12 +406,12 @@ impl RackView {
             .gap_6();
 
         match self.selected() {
-            Some(context) => {
-                let is_worn = self.rack.worn.as_ref() == Some(&context.id);
-                pane.child(context_header(context, is_worn, cx))
+            Some(hat) => {
+                let is_worn = self.rack.worn.as_ref() == Some(&hat.id);
+                pane.child(hat_header(hat, is_worn, cx))
                     .map(|pane| {
-                        if context.tools.is_empty() {
-                            // A context made with the form starts here: tools are set up in
+                        if hat.tools.is_empty() {
+                            // A hat made with the form starts here: tools are set up in
                             // its file, not in the form.
                             return pane.child(
                                 panel().p_4().gap_2().child(heading("No tools")).child(
@@ -437,13 +432,13 @@ impl RackView {
                                 .grid()
                                 .grid_cols(columns(300.))
                                 .gap(px(GRID_GAP))
-                                .children(context.tools.iter().map(tool_card)),
+                                .children(hat.tools.iter().map(tool_card)),
                         )
                     })
-                    .child(environment(context, is_worn))
+                    .child(environment(hat, is_worn))
             }
             None => pane
-                .child(no_context_header())
+                .child(no_hat_header())
                 .child(self.wear_cards(columns(240.), cx))
                 .child(
                     panel()
@@ -462,79 +457,70 @@ impl RackView {
     /// The "Wear a hat" grid of the "No hat" page.
     fn wear_cards(&self, columns: u16, cx: &mut Context<'_, Self>) -> Div {
         let section = div().flex().flex_col().gap_3().child(heading("Wear a hat"));
-        if self.rack.contexts.is_empty() {
+        if self.rack.hats.is_empty() {
             return section
                 .child(div().text_color(c(MUTED)).child(format!(
                     "No hats yet. A hat is a file named <id>.toml in {}.",
-                    self.rack.contexts_dir
+                    self.rack.hats_dir
                 )))
                 .child(
                     div().flex().child(
-                        button("first-context", "New hat").on_click(
+                        button("first-hat", "New hat").on_click(
                             cx.listener(|this, _, window, cx| this.open_form(window, cx)),
                         ),
                     ),
                 );
         }
 
-        let cards = self
-            .rack
-            .contexts
-            .iter()
-            .enumerate()
-            .map(|(index, context)| {
-                let id = context.id.clone();
-                let tools: Vec<&str> = context
-                    .tools
-                    .iter()
-                    .map(|tool| tool.name.as_str())
-                    .collect();
+        let cards = self.rack.hats.iter().enumerate().map(|(index, hat)| {
+            let id = hat.id.clone();
+            let tools: Vec<&str> = hat.tools.iter().map(|tool| tool.name.as_str()).collect();
 
-                div()
-                    .id(("wear", index))
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .border_1()
-                    .border_color(c(CARD_BORDER))
-                    .rounded(px(10.))
-                    .bg(c(CARD))
-                    .cursor_pointer()
-                    .hover(|style| style.border_color(c(IDLE)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.wear(Some(id.clone()), cx)))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(square(12., 3., context.color))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(context.name.clone()),
-                            )
-                            .when(index < 9, |row| {
-                                row.child(mono(format!("⌘{}", index + 1), 11.).text_color(c(MUTED)))
-                            }),
-                    )
-                    .child(mono(match_summary(context), 11.5).text_color(c(MUTED)))
-                    .child(
-                        mono(
-                            if tools.is_empty() {
-                                "no tools".to_owned()
-                            } else {
-                                tools.join(" · ")
-                            },
-                            11.5,
+            div()
+                .id(("wear", index))
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .border_1()
+                .border_color(c(CARD_BORDER))
+                .rounded(px(10.))
+                .bg(c(CARD))
+                .cursor_pointer()
+                .hover(|style| style.border_color(c(IDLE)))
+                .on_click(cx.listener(move |this, _, _, cx| this.wear(Some(id.clone()), cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(square(12., 3., hat.color))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(hat.name.clone()),
                         )
-                        .text_color(c(TEXT_SOFT)),
+                        .when(index < 9, |row| {
+                            row.child(mono(format!("⌘{}", index + 1), 11.).text_color(c(MUTED)))
+                        }),
+                )
+                .child(mono(match_summary(hat), 11.5).text_color(c(MUTED)))
+                .child(
+                    mono(
+                        if tools.is_empty() {
+                            "no tools".to_owned()
+                        } else {
+                            tools.join(" · ")
+                        },
+                        11.5,
                     )
-            });
+                    .text_color(c(TEXT_SOFT)),
+                )
+        });
 
         section.child(
             div()
@@ -551,7 +537,7 @@ impl Render for RackView {
         div()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Reload, _, cx| this.reload(cx)))
-            .on_action(cx.listener(|this, _: &NewContext, window, cx| {
+            .on_action(cx.listener(|this, _: &NewHat, window, cx| {
                 this.open_form(window, cx);
             }))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
@@ -588,30 +574,30 @@ fn columns_that_fit(width: f32, minimum: f32) -> u16 {
     columns
 }
 
-/// How a shell comes to pick this context by itself.
-fn match_summary(context: &ContextCard) -> String {
-    if context.paths.is_empty() {
+/// How a shell comes to pick this hat by itself.
+fn match_summary(hat: &HatCard) -> String {
+    if hat.paths.is_empty() {
         "no paths · worn or pinned by name".to_owned()
     } else {
-        format!("paths {}", context.paths.join(", "))
+        format!("paths {}", hat.paths.join(", "))
     }
 }
 
-/// The name, file and state of a context, with its buttons.
-fn context_header(context: &ContextCard, is_worn: bool, cx: &mut Context<'_, RackView>) -> Div {
+/// The name, file and state of a hat, with its buttons.
+fn hat_header(hat: &HatCard, is_worn: bool, cx: &mut Context<'_, RackView>) -> Div {
     let badge = if is_worn {
         chip("Worn · whole machine")
-            .bg(c(context.color))
+            .bg(c(hat.color))
             .text_color(c(ON_COLOR))
     } else {
         chip("Not worn").bg(c(SELECTED)).text_color(c(TEXT_CHIP))
     };
-    let file = context.file.clone();
-    let wear = (!is_worn).then(|| context.id.clone());
+    let file = hat.file.clone();
+    let wear = (!is_worn).then(|| hat.id.clone());
     let wear_label: SharedString = if is_worn {
         "Take off".into()
     } else {
-        format!("Wear {}", context.id).into()
+        format!("Wear {}", hat.id).into()
     };
 
     div()
@@ -631,10 +617,10 @@ fn context_header(context: &ContextCard, is_worn: bool, cx: &mut Context<'_, Rac
                         .flex_wrap()
                         .items_center()
                         .gap_3()
-                        .child(square(14., 4., context.color))
-                        .child(title(context.name.clone()))
+                        .child(square(14., 4., hat.color))
+                        .child(title(hat.name.clone()))
                         .child(
-                            mono(context.file_name.clone(), 12.)
+                            mono(hat.file_name.clone(), 12.)
                                 .px_2()
                                 .py(px(3.))
                                 .border_1()
@@ -651,9 +637,9 @@ fn context_header(context: &ContextCard, is_worn: bool, cx: &mut Context<'_, Rac
                         .gap_2()
                         .text_color(c(MUTED))
                         .child(mono("why", 12.).text_color(c(TEXT_CHIP)))
-                        .child(mono(match_summary(context), 12.))
+                        .child(mono(match_summary(hat), 12.))
                         .child(mono("·", 12.))
-                        .child(mono(format!("fingerprint {}", context.fingerprint), 12.)),
+                        .child(mono(format!("fingerprint {}", hat.fingerprint), 12.)),
                 ),
         )
         .child(
@@ -666,13 +652,13 @@ fn context_header(context: &ContextCard, is_worn: bool, cx: &mut Context<'_, Rac
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&file))),
                 )
                 .child(
-                    primary_button("wear", wear_label, context.color)
+                    primary_button("wear", wear_label, hat.color)
                         .on_click(cx.listener(move |this, _, _, cx| this.wear(wear.clone(), cx))),
                 ),
         )
 }
 
-fn no_context_header() -> Div {
+fn no_hat_header() -> Div {
     div()
         .flex()
         .flex_col()
@@ -813,10 +799,10 @@ fn tool_card(tool: &ToolCard) -> Div {
         )
 }
 
-/// The variables the context's `[env]` section sets. What its tools add is only known to a
+/// The variables the hat's `[env]` section sets. What its tools add is only known to a
 /// shell, after it has run them.
-fn environment(context: &ContextCard, is_worn: bool) -> Div {
-    let count = context.env.len();
+fn environment(hat: &HatCard, is_worn: bool) -> Div {
+    let count = hat.env.len();
     let noun = if count == 1 { "variable" } else { "variables" };
     let heading_text = if is_worn {
         format!("Environment · {count} {noun} set")
@@ -831,13 +817,13 @@ fn environment(context: &ContextCard, is_worn: bool) -> Div {
         .child(cell("Variable".to_owned(), 0.3))
         .child(cell("Value".to_owned(), 0.5))
         .child(cell("Set by".to_owned(), 0.2));
-    let rows = context.env.iter().map(|(name, value)| {
+    let rows = hat.env.iter().map(|(name, value)| {
         table_row()
             .border_t_1()
             .border_color(c(CARD_BORDER))
             .child(cell(name.clone(), 0.3).font_weight(FontWeight::MEDIUM))
             .child(cell(value.clone(), 0.5).text_color(c(TEXT_SOFT)))
-            .child(cell("env".to_owned(), 0.2).text_color(c(context.color)))
+            .child(cell("env".to_owned(), 0.2).text_color(c(hat.color)))
     });
 
     panel()
@@ -858,7 +844,7 @@ fn environment(context: &ContextCard, is_worn: bool) -> Div {
         )
         .child(header)
         .children(rows)
-        .when(context.env.is_empty(), |panel| {
+        .when(hat.env.is_empty(), |panel| {
             panel.child(
                 table_row()
                     .border_t_1()
@@ -926,7 +912,7 @@ pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {
         .child(text.into())
 }
 
-/// The colored square that stands for a context.
+/// The colored square that stands for a hat.
 pub fn square(size: f32, radius: f32, color: u32) -> Div {
     div()
         .size(px(size))
@@ -947,7 +933,7 @@ pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Statef
         .hover(|style| style.bg(c(HOVER)))
 }
 
-/// The button that wears a context, in the context's color.
+/// The button that wears a hat, in the hat's color.
 pub fn primary_button(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,

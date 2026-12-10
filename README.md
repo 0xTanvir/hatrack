@@ -5,10 +5,7 @@ TOML file that names the directories it applies to, the environment variables to
 tools to run, such as a tool that sets your git identity. Tools are separate `hat-<name>`
 executables that follow a small JSON contract.
 
-The file format, the tool contract and the code call a hat a context. That is why the example
-below writes a `[context]` section into `~/.config/hat/contexts/`.
-
-The design is in [docs/spec/context-schema-and-tool-contract.md](docs/spec/context-schema-and-tool-contract.md).
+The design is in [docs/spec/hat-schema-and-tool-contract.md](docs/spec/hat-schema-and-tool-contract.md).
 
 ## Status
 
@@ -23,11 +20,11 @@ You need Rust 1.100.1. With rustup, `rust-toolchain.toml` installs it for you.
 ```sh
 cargo install --path crates/hat
 
-mkdir -p ~/.config/hat/contexts
-cat > ~/.config/hat/contexts/acme.toml <<'EOF'
+mkdir -p ~/.config/hat/hats
+cat > ~/.config/hat/hats/acme.toml <<'EOF'
 schema = 1
 
-[context]
+[hat]
 id = "acme"
 name = "Acme Corp"
 

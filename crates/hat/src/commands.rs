@@ -1,4 +1,4 @@
-//! One submodule per subcommand. They only wire `context`, `shell` and `tools` to the printer.
+//! One submodule per subcommand. They only wire `hats`, `shell` and `tools` to the printer.
 
 use std::env;
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
 
 use crate::ExitStatus;
-use crate::context::{self, Context, Dirs, PIN_VAR, Resolution};
+use crate::hats::{self, Dirs, Hat, PIN_VAR, Resolution};
 
 pub(crate) mod completions;
 pub(crate) mod current;
@@ -25,7 +25,7 @@ struct Snapshot {
     cwd: PathBuf,
     pinned: Option<String>,
     focus: Option<String>,
-    contexts: Vec<Context>,
+    hats: Vec<Hat>,
 }
 
 impl Snapshot {
@@ -33,24 +33,24 @@ impl Snapshot {
         let dirs = Dirs::from_env()?;
         let cwd = env::current_dir().context("could not determine the current directory")?;
         let pinned = env::var(PIN_VAR).ok().filter(|id| !id.is_empty());
-        let focus = context::read_focus(&dirs);
-        let loaded = context::load_all(&dirs)?;
+        let focus = hats::read_focus(&dirs);
+        let loaded = hats::load_all(&dirs)?;
         for err in &loaded.errors {
             eprintln!("hat: warning: {}", format!("{err:#}").trim_end());
         }
-        let contexts = loaded.contexts;
+        let hats = loaded.hats;
         Ok(Self {
             dirs,
             cwd,
             pinned,
             focus,
-            contexts,
+            hats,
         })
     }
 
     fn resolve(&self) -> Result<Option<Resolution<'_>>> {
-        context::resolve(
-            &self.contexts,
+        hats::resolve(
+            &self.hats,
             &self.cwd,
             self.pinned.as_deref(),
             self.focus.as_deref(),
@@ -58,18 +58,18 @@ impl Snapshot {
     }
 }
 
-/// The `{"id": ..., "name": ...}` object that every JSON report uses for a context.
+/// The `{"id": ..., "name": ...}` object that every JSON report uses for a hat.
 #[derive(Serialize)]
-struct ContextRef<'a> {
+struct HatRef<'a> {
     id: &'a str,
     name: &'a str,
 }
 
-impl<'a> From<&'a Context> for ContextRef<'a> {
-    fn from(context: &'a Context) -> Self {
+impl<'a> From<&'a Hat> for HatRef<'a> {
+    fn from(hat: &'a Hat) -> Self {
         Self {
-            id: &context.id,
-            name: &context.name,
+            id: &hat.id,
+            name: &hat.name,
         }
     }
 }

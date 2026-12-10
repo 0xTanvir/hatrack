@@ -1,6 +1,6 @@
 //! Shell integration: the hook script, the per-shell state, and the code the hook evaluates.
 //!
-//! This module is a future `hat_shell` crate. It must not import clap, `context` or `tools`.
+//! This module is a future `hat_shell` crate. It must not import clap, `hats` or `tools`.
 //!
 //! The hook calls `hat export <shell>` and evaluates what it prints. Everything `hat` needs to
 //! remember about one shell lives in that shell's environment, in [`STATE_VAR`]. [`plan`] and
@@ -36,10 +36,10 @@ impl Shell {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     v: u32,
-    /// The context this shell is in. `None` means no context.
+    /// The hat this shell wears. `None` means no hat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<Applied>,
-    /// Why applying `context` failed. When this is set, `vars` and `tools` are empty.
+    pub hat: Option<Applied>,
+    /// Why applying the hat failed. When this is set, `vars` and `tools` are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// A fingerprint of the problems the hook last reported, so it reports each one once.
@@ -53,7 +53,7 @@ pub struct State {
     pub vars: BTreeMap<String, Var>,
 }
 
-/// A context id and the fingerprint of its file when it was applied.
+/// A hat id and the fingerprint of its file when it was applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Applied {
     pub id: String,
@@ -61,7 +61,7 @@ pub struct Applied {
 }
 
 /// A tool that was activated. `input` is kept so that `deactivate` gets the same JSON even if
-/// the context file has changed since.
+/// the hat file has changed since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedTool {
     pub name: String,
@@ -71,20 +71,20 @@ pub struct AppliedTool {
 /// One variable `hat` changed. `None` means unset, for both fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Var {
-    /// The context file section that asked for the change: `env` or `tools.<name>`.
+    /// The hat file section that asked for the change: `env` or `tools.<name>`.
     pub by: String,
     /// The value `hat` gave the variable.
     pub set: Option<String>,
-    /// The value before `hat` touched it, restored when the shell leaves the context.
+    /// The value before `hat` touched it, restored when the shell takes the hat off.
     pub prev: Option<String>,
 }
 
-/// A shell with no context.
+/// A shell with no hat.
 impl Default for State {
     fn default() -> Self {
         Self {
             v: STATE_VERSION,
-            context: None,
+            hat: None,
             error: None,
             reported: None,
             tools: Vec::new(),
@@ -101,7 +101,7 @@ impl State {
     }
 
     /// Decodes the value of [`STATE_VAR`]. A value this build cannot read is `None`, which the
-    /// caller treats as a shell with no context.
+    /// caller treats as a shell with no hat.
     pub fn decode(raw: &str) -> Option<Self> {
         let state: Self = serde_json::from_str(raw).ok()?;
         (state.v == STATE_VERSION).then_some(state)
@@ -112,7 +112,7 @@ impl State {
     }
 }
 
-/// One change a context wants: set `name` to `value`, or unset it when `value` is `None`.
+/// One change a hat wants: set `name` to `value`, or unset it when `value` is `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignment {
     pub name: String,
@@ -123,7 +123,7 @@ pub struct Assignment {
 /// Where a shell should end up.
 #[derive(Debug, Clone, Default)]
 pub struct Target {
-    pub context: Option<Applied>,
+    pub hat: Option<Applied>,
     pub error: Option<String>,
     pub reported: Option<String>,
     pub tools: Vec<AppliedTool>,
@@ -175,7 +175,7 @@ pub fn validate(vars: &[Assignment]) -> Result<()> {
 ///
 /// `env` looks up a variable in the shell's current environment. The move has two steps: undo
 /// what `old` applied, then apply `target` on top. Only the net difference becomes an [`Op`], so
-/// a variable both contexts set to the same value is not touched.
+/// a variable both hats set to the same value is not touched.
 pub fn plan(old: &State, env: impl Fn(&str) -> Option<String>, target: Target) -> Result<Plan> {
     validate(&target.vars)?;
 
@@ -196,7 +196,7 @@ pub fn plan(old: &State, env: impl Fn(&str) -> Option<String>, target: Target) -
 
     let mut vars = BTreeMap::new();
     for Assignment { name, value, by } in target.vars {
-        // If the old context also set this variable, `prev` is the value from before that.
+        // If the old hat also set this variable, `prev` is the value from before that.
         let prev = match wanted.get(&name) {
             Some(restored) => restored.clone(),
             None => env(&name),
@@ -223,7 +223,7 @@ pub fn plan(old: &State, env: impl Fn(&str) -> Option<String>, target: Target) -
 
     let state = State {
         v: STATE_VERSION,
-        context: target.context,
+        hat: target.hat,
         error: target.error,
         reported: target.reported,
         tools: target.tools,

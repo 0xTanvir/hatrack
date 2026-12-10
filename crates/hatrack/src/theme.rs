@@ -24,9 +24,9 @@ pub const TEXT: u32 = 0x00E7_E9EC;
 pub const TEXT_SOFT: u32 = 0x00CD_D1D6;
 pub const TEXT_CHIP: u32 = 0x00B4_B9C1;
 pub const MUTED: u32 = 0x0090_96A0;
-/// Text on top of a context's color.
+/// Text on top of a hat's color.
 pub const ON_COLOR: u32 = 0x000D_0E10;
-/// The marker when no context is worn.
+/// The marker when no hat is worn.
 pub const IDLE: u32 = 0x003A_3E45;
 
 pub const OK: u32 = 0x004C_C38A;
