@@ -1,5 +1,5 @@
 //! What the app shows, as plain data, and what it can change: the focus hat, a new hat
-//! file and the color of a hat.
+//! file, the color of a hat, and removing a hat.
 //!
 //! This module reads and writes through the `hat` library and knows nothing about gpui, so the
 //! views only lay out values that are already strings.
@@ -369,17 +369,72 @@ pub fn create(draft: &Draft) -> Result<(), String> {
         .map_err(|err| shorten_text(&format!("{err:#}"), &dirs.home))
 }
 
+/// What removing a hat deletes and what it keeps, for the dialog to show before it asks.
+#[derive(Debug, Clone)]
+pub struct Removal {
+    pub id: String,
+    pub name: String,
+    pub color: u32,
+    /// The hat file, with `~`.
+    pub file: String,
+    /// The hat's state folder, with `~`, when it exists. Removing keeps it unless asked.
+    pub state_dir: Option<String>,
+    /// Whether the hat is worn for the whole machine. Removing it takes it off.
+    pub worn: bool,
+}
+
+/// Looks up what removing a hat would delete. Nothing is deleted.
+pub fn removal(hat: &HatCard) -> Result<Removal, String> {
+    let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
+    let found = hats::Removal::find(&dirs, &hat.id)
+        .map_err(|err| shorten_text(&format!("{err:#}"), &dirs.home))?;
+    Ok(Removal {
+        id: hat.id.clone(),
+        name: hat.name.clone(),
+        color: hat.color,
+        file: shorten(&hat.file, &dirs.home),
+        state_dir: found.state_dir.map(|dir| shorten(&dir, &dirs.home)),
+        worn: found.focused,
+    })
+}
+
+/// Removes a hat the way `hat rm` does: its file, the focus if it is worn, and with `purge`
+/// its state folder. The color the app kept for it goes too, so a later hat with the same id
+/// starts like any new one.
+pub fn remove(id: &str, purge: bool) -> Result<(), String> {
+    let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
+    let removed = hats::Removal::find(&dirs, id)
+        .and_then(|removal| removal.remove(&dirs, purge))
+        .map_err(|err| shorten_text(&format!("{err:#}"), &dirs.home));
+
+    // The color goes with the file, also when a later step, such as deleting the state
+    // folder, failed. A hat whose file could not be deleted keeps it.
+    let gone = fs::symlink_metadata(dirs.hats_dir().join(format!("{id}.toml"))).is_err();
+    let mut colors = read_colors(&dirs);
+    let forgotten = if gone && colors.remove(id).is_some() {
+        write_colors(&dirs, &colors)
+    } else {
+        Ok(())
+    };
+    // The removal's own error says more, so it is the one reported when both failed.
+    removed.and(forgotten)
+}
+
 /// Remembers the color picked for a hat.
 pub fn set_color(id: &str, color: u32) -> Result<(), String> {
     let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
     let mut colors = read_colors(&dirs);
     colors.insert(id.to_owned(), color);
+    write_colors(&dirs, &colors)
+}
+
+fn write_colors(dirs: &Dirs, colors: &BTreeMap<String, u32>) -> Result<(), String> {
     let colors: BTreeMap<&String, String> = colors
         .iter()
         .map(|(id, color)| (id, format!("#{color:06X}")))
         .collect();
 
-    let file = colors_file(&dirs);
+    let file = colors_file(dirs);
     let failed = |err: std::io::Error| format!("failed to write {}: {err}", file.display());
     fs::create_dir_all(&dirs.state).map_err(failed)?;
     // Written to the side and renamed, as the focus file is, so a reader never sees half.

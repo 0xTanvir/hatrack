@@ -382,6 +382,106 @@ pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Hat> {
     Ok(hat)
 }
 
+/// A hat to remove, and what goes with it.
+///
+/// [`Removal::find`] only looks, so a caller can show what will happen and ask first.
+/// [`Removal::remove`] deletes.
+#[derive(Debug, Clone)]
+pub struct Removal {
+    pub id: String,
+    /// `hats/<id>.toml`. `None` when the file is gone and only the state directory is left.
+    pub file: Option<PathBuf>,
+    /// `[hat].name`, when the file parses. A file that does not parse is removed all the same:
+    /// it is the kind of file one most often wants gone.
+    pub name: Option<String>,
+    /// `{state_dir}`, when it exists. Tools keep files there, such as a login, so it is only
+    /// deleted when asked for.
+    pub state_dir: Option<PathBuf>,
+    /// Whether the hat is the focus hat. Removing the hat clears the focus.
+    pub focused: bool,
+}
+
+impl Removal {
+    /// Looks up what removing hat `id` would delete. It is an error when there is nothing:
+    /// no hat file and no state directory.
+    pub fn find(dirs: &Dirs, id: &str) -> Result<Self> {
+        // The id becomes part of two paths that get deleted, so `..` or `/` must not get
+        // through.
+        if !is_valid_id(id) {
+            bail!("`{id}` is not a hat id; an id only contains a-z, 0-9 and `-`");
+        }
+
+        // `symlink_metadata` looks at the entry itself, so a link whose target is gone still
+        // counts and can be removed.
+        let exists = |path: &Path| fs::symlink_metadata(path).is_ok();
+        let file = dirs.hats_dir().join(format!("{id}.toml"));
+        let file = exists(&file).then_some(file);
+        let state_dir = dirs.state_dir(id);
+        let state_dir = exists(&state_dir).then_some(state_dir);
+
+        if file.is_none() && state_dir.is_none() {
+            bail!(
+                "unknown hat `{id}`; there is no {}",
+                dirs.hats_dir().join(format!("{id}.toml")).display()
+            );
+        }
+
+        let name = file
+            .as_ref()
+            .and_then(|file| Hat::load(file, dirs).ok())
+            .map(|hat| hat.name);
+        Ok(Self {
+            id: id.to_owned(),
+            file,
+            name,
+            state_dir,
+            focused: read_focus(dirs).as_deref() == Some(id),
+        })
+    }
+
+    /// Deletes the hat file, clears the focus if it names this hat, and with `purge` deletes
+    /// the state directory too.
+    ///
+    /// The file goes first: once it is gone the hat is gone, and a later step that fails
+    /// leaves a leftover, never half a hat. Shells that wear the hat take it off at their
+    /// next prompt, with the tool input they kept, so no tool needs the file to deactivate.
+    pub fn remove(&self, dirs: &Dirs, purge: bool) -> Result<()> {
+        if let Some(file) = &self.file {
+            match fs::remove_file(file) {
+                // Another program removed it first. The rest still applies.
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                result => {
+                    result.with_context(|| format!("failed to delete {}", file.display()))?;
+                }
+            }
+        }
+
+        // Read again rather than trusting `focused`: the app may have changed the focus since
+        // `find`. A focus left naming a removed hat would be ignored, but a new hat with the
+        // same id would then be worn for the whole machine the moment it is made.
+        if read_focus(dirs).as_deref() == Some(self.id.as_str()) {
+            write_focus(dirs, None)
+                .with_context(|| format!("removed hat `{}` but not the focus", self.id))?;
+        }
+
+        if purge && let Some(state_dir) = &self.state_dir {
+            // `remove_dir_all` does not follow symbolic links, so only what is inside the
+            // state directory goes.
+            match fs::remove_dir_all(state_dir) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                result => result.with_context(|| {
+                    format!(
+                        "removed hat `{}` but failed to delete {}",
+                        self.id,
+                        state_dir.display()
+                    )
+                })?,
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Writes `text` as a TOML string, with its quotes and escapes.
 fn toml_string(text: &str) -> String {
     toml::Value::String(text.to_owned()).to_string()
@@ -488,7 +588,11 @@ pub fn resolve<'a>(
     focus: Option<&str>,
 ) -> Result<Option<Resolution<'a>>> {
     if let Some(id) = pinned {
-        let hat = find(hats, id).with_context(|| format!("{PIN_VAR} names unknown hat `{id}`"))?;
+        // A pin outlives the hat it names when the hat is removed, so the error says how
+        // to drop it.
+        let hat = find(hats, id).with_context(|| {
+            format!("{PIN_VAR} names unknown hat `{id}`; `hat off` removes the pin")
+        })?;
         return Ok(Some(Resolution {
             hat,
             source: Source::Pin,
