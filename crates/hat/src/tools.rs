@@ -1,8 +1,9 @@
-//! The tool contract: finding `hat-<name>`, running it, and merging what tools return.
+//! The tool contract: finding `hat-<name>`, running it, reading its description, and merging
+//! what tools return.
 //!
 //! This module is a future `hat_runner` crate. It must not import clap, `hats` or `shell`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 /// The `version` field of the input. It changes only for a breaking change.
 pub const CONTRACT_VERSION: u32 = 1;
 
-/// How long one `activate` or `deactivate` call may run.
+/// How long one call of the contract may run.
 pub const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// What a tool reads on stdin for both `activate` and `deactivate`.
@@ -53,6 +54,95 @@ pub struct EnvDelta {
     pub set: BTreeMap<String, String>,
     #[serde(default)]
     pub unset: Vec<String>,
+}
+
+/// What `describe` prints.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Description {
+    pub version: u32,
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub settings: Vec<Setting>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Setting {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    pub label: Option<String>,
+    pub help: Option<String>,
+    #[serde(default)]
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    String,
+    Path,
+    Bool,
+    Integer,
+    /// Of strings.
+    List,
+    Table,
+    /// A type from a later contract; treated like `Table`.
+    #[serde(other)]
+    Other,
+}
+
+impl Description {
+    pub fn setting(&self, key: &str) -> Option<&Setting> {
+        self.settings.iter().find(|setting| setting.key == key)
+    }
+
+    /// `exe` names the tool in the messages.
+    pub fn problems(&self, exe: &str, config: &serde_json::Value) -> Vec<String> {
+        let empty = serde_json::Map::new();
+        let section = config.as_object().unwrap_or(&empty);
+        let mut problems = Vec::new();
+        for (key, value) in section {
+            match self.setting(key) {
+                None => problems.push(format!("has `{key}`, which {exe} does not read")),
+                Some(setting) if !setting.kind.matches(value) => {
+                    problems.push(format!("`{key}` should be {}", setting.kind.expected()));
+                }
+                Some(_) => {}
+            }
+        }
+        for setting in &self.settings {
+            if setting.required && !section.contains_key(&setting.key) {
+                problems.push(format!("needs `{}`", setting.key));
+            }
+        }
+        problems
+    }
+}
+
+impl Kind {
+    fn matches(self, value: &serde_json::Value) -> bool {
+        match self {
+            Kind::String | Kind::Path => value.is_string(),
+            Kind::Bool => value.is_boolean(),
+            Kind::Integer => value.is_i64(),
+            Kind::List => value
+                .as_array()
+                .is_some_and(|items| items.iter().all(serde_json::Value::is_string)),
+            Kind::Table => value.is_object(),
+            Kind::Other => true,
+        }
+    }
+
+    fn expected(self) -> &'static str {
+        match self {
+            Kind::String | Kind::Path => "a string",
+            Kind::Bool => "true or false",
+            Kind::Integer => "a whole number",
+            Kind::List => "a list of strings",
+            Kind::Table => "a table",
+            Kind::Other => "the type the tool describes",
+        }
+    }
 }
 
 /// The executable name for a `[tools.<name>]` section.
@@ -111,37 +201,68 @@ pub fn installed() -> Vec<(String, PathBuf)> {
 /// `input` is JSON, not [`Input`], because the caller keeps the exact value to replay for
 /// [`deactivate`].
 pub fn activate(exe: &Path, input: &serde_json::Value) -> Result<Output> {
-    let stdout = run(exe, "activate", input)?;
+    let stdout = run(exe, "activate", Some(input), Stdio::inherit())?;
     serde_json::from_slice(&stdout)
         .with_context(|| format!("{} activate did not print valid JSON", display_name(exe)))
 }
 
 /// Runs `<exe> deactivate` with the input its `activate` got. Its output is ignored.
 pub fn deactivate(exe: &Path, input: &serde_json::Value) -> Result<()> {
-    run(exe, "deactivate", input).map(drop)
+    run(exe, "deactivate", Some(input), Stdio::inherit()).map(drop)
+}
+
+/// An error means no usable description, not a broken tool: the call is optional. Stderr is
+/// discarded because a tool without the call answers with a usage error.
+pub fn describe(exe: &Path) -> Result<Description> {
+    let name = display_name(exe);
+    let stdout = run(exe, "describe", None, Stdio::null())?;
+    let description: Description = serde_json::from_slice(&stdout)
+        .with_context(|| format!("{name} describe did not print a valid description"))?;
+    if description.version != CONTRACT_VERSION {
+        bail!(
+            "{name} describes itself for contract version {}; this hat knows version \
+             {CONTRACT_VERSION}",
+            description.version
+        );
+    }
+    let mut keys = BTreeSet::new();
+    for setting in &description.settings {
+        if !keys.insert(setting.key.as_str()) {
+            bail!("{name} describe lists `{}` twice", setting.key);
+        }
+    }
+    Ok(description)
 }
 
 /// Runs one call of the contract and returns the tool's stdout.
 ///
 /// Stdout is always a pipe. `hat export` prints code that the shell evaluates, so a tool that
-/// wrote to hat's own stdout would be running shell code. Stderr is inherited, which is how the
-/// user sees a tool's error messages.
-fn run(exe: &Path, call: &str, input: &serde_json::Value) -> Result<Vec<u8>> {
+/// wrote to hat's own stdout would be running shell code.
+fn run(
+    exe: &Path,
+    call: &str,
+    input: Option<&serde_json::Value>,
+    stderr: Stdio,
+) -> Result<Vec<u8>> {
     let name = display_name(exe);
     let deadline = Instant::now() + TIME_LIMIT;
 
     let mut child = Command::new(exe)
         .arg(call)
-        .stdin(Stdio::piped())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(stderr)
         .spawn()
         .with_context(|| format!("failed to start {}", exe.display()))?;
 
     // The input is far smaller than a pipe buffer, so this write cannot block. A tool that
     // exits without reading stdin closes the pipe; that is its choice, so the error is ignored.
     // Dropping the handle at the end of the block closes stdin, which the tool sees as EOF.
-    if let Some(mut stdin) = child.stdin.take() {
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
         let _ = stdin.write_all(input.to_string().as_bytes());
     }
 
@@ -224,8 +345,8 @@ pub fn merge(deltas: Vec<(String, EnvDelta)>) -> Result<Vec<Merged>> {
                 Some(existing) => bail!(
                     "[{}] and [{source}] disagree about {name}: {} and {}",
                     existing.by,
-                    describe(existing.value.as_deref()),
-                    describe(value.as_deref()),
+                    show_value(existing.value.as_deref()),
+                    show_value(value.as_deref()),
                 ),
             }
         }
@@ -233,7 +354,7 @@ pub fn merge(deltas: Vec<(String, EnvDelta)>) -> Result<Vec<Merged>> {
     Ok(merged)
 }
 
-fn describe(value: Option<&str>) -> String {
+fn show_value(value: Option<&str>) -> String {
     match value {
         Some(value) => format!("`{value}`"),
         None => "unset".to_owned(),

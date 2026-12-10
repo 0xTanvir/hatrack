@@ -42,6 +42,17 @@ paths = ["~/work/acme"]
 AWS_PROFILE = "acme-dev"
 ```
 
+A tool does one more thing while a hat is worn. With [hat-git](https://github.com/0xTanvir/hat-git)
+on `PATH`, this gives `acme` its own git identity:
+
+```sh
+hat tool add acme git user_email=you@acme.com ssh_key=~/.ssh/acme_ed25519
+```
+
+`hat tool add` appends a `[tools.git]` section to `acme.toml` and leaves the rest of the file as
+it was. `hat tool set` changes a section, `hat tool rm` removes one, and `hat tool ls` lists the
+tools on `PATH` and the hats that use them.
+
 In the new shell:
 
 ```sh

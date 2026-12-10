@@ -18,6 +18,7 @@ pub(crate) mod ls;
 pub(crate) mod new;
 pub(crate) mod off;
 pub(crate) mod rm;
+pub(crate) mod tool;
 pub(crate) mod wear;
 pub(crate) mod why;
 

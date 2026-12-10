@@ -43,8 +43,8 @@ pub enum Command {
     /// Make a new hat
     ///
     /// Writes ~/.config/hat/hats/<id>.toml after the checks the "New hat" form in Hatrack
-    /// makes, and never replaces a file. Tools are not set here: once the hat exists, add a
-    /// [tools.<name>] section to its file.
+    /// makes, and never replaces a file. Tools are not set here: once the hat exists,
+    /// `hat tool add` adds one.
     New {
         /// The hat id: a-z, 0-9 and `-`. It names the file, and `hat wear` takes it
         id: String,
@@ -79,6 +79,16 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+    /// List tools, and add, change and remove the tools a hat runs
+    ///
+    /// `add` and `set` change one section of the hat's file and keep the rest as written. When
+    /// `hat-<tool> describe` works, they check each key against it and give each value its
+    /// type; otherwise every value is a string. Shells that wear the hat see the change at
+    /// their next prompt.
+    Tool {
+        #[command(subcommand)]
+        command: ToolCommand,
+    },
     /// Check hat files and the tools they name
     Doctor,
     /// Print the shell integration, loaded with `eval "$(hat hook zsh)"`
@@ -91,6 +101,59 @@ pub enum Command {
         shell: HookShell,
         #[command(subcommand)]
         action: Option<ExportAction>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ToolCommand {
+    /// List hat-<name> executables on PATH and the hats that name each
+    Ls {
+        /// Print JSON instead of human-readable text
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a tool to a hat, as a new [tools.<tool>] section at the end of its file
+    Add {
+        /// The hat id, as in `~/.config/hat/hats/<id>.toml`
+        id: String,
+        /// The tool, as in [tools.<tool>]; its executable is hat-<tool>
+        tool: String,
+        /// A setting; repeat for more. Give a list's key once per item. A path in your home
+        /// is written with `~`
+        #[arg(value_name = "KEY=VALUE", value_parser = parse_setting)]
+        settings: Vec<(String, String)>,
+        /// Print the file instead of writing it
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Change settings in a tool's section; keys not named stay as they are
+    Set {
+        /// The hat id, as in `~/.config/hat/hats/<id>.toml`
+        id: String,
+        /// The tool, as in [tools.<tool>]
+        tool: String,
+        /// A setting to set; repeat for more. Give a list's key once per item, and the list
+        /// is replaced
+        #[arg(
+            value_name = "KEY=VALUE",
+            value_parser = parse_setting,
+            required_unless_present = "unset"
+        )]
+        settings: Vec<(String, String)>,
+        /// A key to remove from the section; repeat for more
+        #[arg(long, value_name = "KEY")]
+        unset: Vec<String>,
+        /// Print the file instead of writing it
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove a tool's section from a hat
+    #[command(visible_alias = "remove")]
+    Rm {
+        /// The hat id, as in `~/.config/hat/hats/<id>.toml`
+        id: String,
+        /// The tool, as in [tools.<tool>]
+        tool: String,
     },
 }
 
@@ -109,6 +172,14 @@ fn parse_env(arg: &str) -> Result<(String, String), String> {
     match arg.split_once('=') {
         Some((name, value)) if !name.is_empty() => Ok((name.to_owned(), value.to_owned())),
         _ => Err("expected NAME=VALUE".to_owned()),
+    }
+}
+
+/// Splits at the first `=`, so a value may contain `=`.
+fn parse_setting(arg: &str) -> Result<(String, String), String> {
+    match arg.split_once('=') {
+        Some((key, value)) if !key.is_empty() => Ok((key.to_owned(), value.to_owned())),
+        _ => Err("expected KEY=VALUE".to_owned()),
     }
 }
 

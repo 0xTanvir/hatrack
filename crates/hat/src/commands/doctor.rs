@@ -1,6 +1,7 @@
 //! `hat doctor`: checks that hat files parse, that each `[tools.*]` section has its
-//! executable, and that the hook is loaded.
+//! executable and matches its description, and that the hook is loaded.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::io::{self, Write};
 
@@ -9,13 +10,14 @@ use anyhow::Result;
 use crate::ExitStatus;
 use crate::hats::{self, Dirs, Hat};
 use crate::shell::STATE_VAR;
-use crate::tools;
+use crate::tools::{self, Description};
 
 pub(crate) fn run() -> Result<ExitStatus> {
     let dirs = Dirs::from_env()?;
     let files = hats::hat_files(&dirs)?;
     let mut out = io::stdout().lock();
     let mut failed = false;
+    let mut descriptions: BTreeMap<String, Option<Description>> = BTreeMap::new();
 
     if files.is_empty() {
         writeln!(out, "warn  no hats in {}", dirs.hats_dir().display())?;
@@ -29,9 +31,19 @@ pub(crate) fn run() -> Result<ExitStatus> {
                 // machine.
                 for tool in &hat.tools {
                     let name = &tool.name;
-                    if tools::find_executable(name).is_none() {
-                        let exe = tools::executable_name(name);
+                    let exe = tools::executable_name(name);
+                    let Some(path) = tools::find_executable(name) else {
                         writeln!(out, "warn  {}: [tools.{name}] has no {exe} on PATH", hat.id)?;
+                        continue;
+                    };
+                    let description = descriptions
+                        .entry(name.clone())
+                        .or_insert_with(|| tools::describe(&path).ok());
+                    for problem in description
+                        .iter()
+                        .flat_map(|description| description.problems(&exe, &tool.config))
+                    {
+                        writeln!(out, "warn  {}: [tools.{name}] {problem}", hat.id)?;
                     }
                 }
             }
