@@ -1,21 +1,25 @@
-//! What the app shows, as plain data, and the one thing it can change: the focus context.
+//! What the app shows, as plain data, and what it can change: the focus context, a new context
+//! file and the color of a context.
 //!
-//! This module reads context files through the `hat` library and knows nothing about gpui, so
-//! the view only lays out values that are already strings.
+//! This module reads and writes through the `hat` library and knows nothing about gpui, so the
+//! views only lay out values that are already strings.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use hat::context::{self, Context, Dirs};
+use hat::context::{self, Context, Dirs, Draft};
+use hat::shell::{self, Assignment};
 use hat::tools;
 
-/// The colors contexts are told apart by. A context file has no color of its own yet, so each
-/// context gets one from its id.
-const PALETTE: [u32; 8] = [
+/// The colors contexts are told apart by. A context file has no color key: the app keeps the
+/// color picked for a context in its own file, and a context without one gets a color from
+/// its id.
+pub const PALETTE: [u32; 8] = [
     0x00FF_7A59,
     0x005B_9BF0,
     0x00C0_84FC,
@@ -40,6 +44,16 @@ pub struct Rack {
     pub contexts_dir: String,
 }
 
+impl Rack {
+    /// The first palette color no context has, for a new context to start with.
+    pub fn free_color(&self) -> u32 {
+        PALETTE
+            .into_iter()
+            .find(|color| self.contexts.iter().all(|context| context.color != *color))
+            .unwrap_or(PALETTE[0])
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ContextCard {
     pub id: String,
@@ -52,7 +66,10 @@ pub struct ContextCard {
     pub file_name: String,
     /// The first characters of the file's fingerprint.
     pub fingerprint: String,
+    /// `[match].paths` for showing, with `~`.
     pub paths: Vec<String>,
+    /// The same paths in full, for comparing.
+    pub match_paths: Vec<PathBuf>,
     pub env: Vec<(String, String)>,
     pub tools: Vec<ToolCard>,
 }
@@ -100,10 +117,22 @@ pub fn load() -> Rack {
         }
     };
 
+    // Picked colors are counted as taken first, so a context without one does not get the
+    // color another context was given by hand.
+    let picked = read_colors(&dirs);
+    let mut taken: Vec<u32> = loaded
+        .contexts
+        .iter()
+        .filter_map(|context| picked.get(&context.id).copied())
+        .collect();
     let mut contexts: Vec<ContextCard> = Vec::with_capacity(loaded.contexts.len());
     for context in &loaded.contexts {
-        let taken: Vec<u32> = contexts.iter().map(|card| card.color).collect();
-        contexts.push(card(context, color_for(&context.id, &taken), &dirs.home));
+        let color = picked.get(&context.id).copied().unwrap_or_else(|| {
+            let color = color_for(&context.id, &taken);
+            taken.push(color);
+            color
+        });
+        contexts.push(card(context, color, &dirs.home));
     }
 
     // An error is several lines with a TOML excerpt; the card has room for the first.
@@ -163,6 +192,233 @@ pub fn wear(id: Option<&str>) -> Result<(), String> {
     context::write_focus(&dirs, id).map_err(|err| format!("{err:#}"))
 }
 
+/// What the "New context" form holds, as typed.
+#[derive(Debug, Clone, Default)]
+pub struct Form {
+    pub name: String,
+    pub id: String,
+    pub paths: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// What a [`Form`] comes to: the file it would write and what is wrong with it.
+#[derive(Debug, Clone, Default)]
+pub struct Review {
+    /// The form without its empty rows. This is what gets saved.
+    pub draft: Draft,
+    /// The text of the file, for the preview.
+    pub toml: String,
+    /// Where the file would go, with `~`. Empty while there is no id.
+    pub file: String,
+    /// What is wrong with the id.
+    pub id: Option<String>,
+    /// What is wrong with each path row. The two lists are as long as the form's.
+    pub paths: Vec<Option<String>>,
+    pub env: Vec<Option<String>>,
+    /// A problem that belongs to no field: what the context file parser said.
+    pub other: Option<String>,
+    /// Paths that lie inside another context's path or around it. That is allowed, and the
+    /// longest path decides, so these are notes.
+    pub nested: Vec<String>,
+    /// Whether the name and the id are filled in.
+    pub complete: bool,
+}
+
+impl Review {
+    pub fn problems(&self) -> usize {
+        let rows = self.paths.iter().chain(&self.env).flatten().count();
+        rows + usize::from(self.id.is_some()) + usize::from(self.other.is_some())
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.complete && self.problems() == 0
+    }
+}
+
+/// Checks a form against the rules `hat` has for a context file and against the contexts that
+/// exist. It runs on every key press, so it reads no context files; `rack` has them.
+pub fn review(form: &Form, rack: &Rack) -> Review {
+    let dirs = match Dirs::from_env() {
+        Ok(dirs) => dirs,
+        Err(err) => {
+            return Review {
+                other: Some(format!("{err:#}")),
+                ..Review::default()
+            };
+        }
+    };
+
+    let mut review = Review {
+        paths: vec![None; form.paths.len()],
+        env: vec![None; form.env.len()],
+        ..Review::default()
+    };
+    let draft = &mut review.draft;
+    form.name.trim().clone_into(&mut draft.name);
+    form.id.trim().clone_into(&mut draft.id);
+
+    if !draft.id.is_empty() {
+        let file = draft.file(&dirs);
+        if !context::is_valid_id(&draft.id) {
+            review.id = Some("An id may only contain a-z, 0-9 and dashes.".to_owned());
+        } else if file.exists() {
+            // The file is asked for, not the list of contexts: a file that does not parse is
+            // not in the list and still has the name.
+            review.id = Some(format!(
+                "{}.toml already exists in {}.",
+                draft.id, rack.contexts_dir
+            ));
+        }
+        review.file = shorten(&file, &dirs.home);
+    }
+
+    for (row, typed) in form.paths.iter().enumerate() {
+        let typed = typed.trim();
+        if typed.is_empty() {
+            continue;
+        }
+        draft.paths.push(typed.to_owned());
+
+        let path = PathBuf::from(context::expand_tilde(typed, &dirs.home));
+        if !path.is_absolute() {
+            review.paths[row] = Some(format!("{typed} must be absolute or start with ~."));
+            continue;
+        }
+        // The same rebuild the parser does, which drops a trailing slash.
+        let path: PathBuf = path.components().collect();
+        for other in &rack.contexts {
+            for theirs in &other.match_paths {
+                if *theirs == path {
+                    // Two contexts with one path is the case `hat` cannot decide.
+                    review.paths[row] = Some(format!("{typed} already selects {}.", other.name));
+                } else if theirs.starts_with(&path) {
+                    review.nested.push(format!(
+                        "{typed} contains {}, which selects {}. The longer path wins there.",
+                        shorten(theirs, &dirs.home),
+                        other.name
+                    ));
+                } else if path.starts_with(theirs) {
+                    review.nested.push(format!(
+                        "{typed} is inside {}, which selects {}. The longer path wins here.",
+                        shorten(theirs, &dirs.home),
+                        other.name
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut names = BTreeSet::new();
+    for (row, (name, value)) in form.env.iter().enumerate() {
+        let name = name.trim();
+        if name.is_empty() {
+            if !value.is_empty() {
+                review.env[row] = Some(format!("The value {value} has no variable name."));
+            }
+            continue;
+        }
+        draft.env.push((name.to_owned(), value.clone()));
+
+        // The check the hook runs before it exports a variable, so the message is the same.
+        let assignment = Assignment {
+            name: name.to_owned(),
+            value: Some(value.clone()),
+            by: "env".to_owned(),
+        };
+        if let Err(err) = shell::validate(&[assignment]) {
+            review.env[row] = Some(format!("{err:#}."));
+        } else if !names.insert(name) {
+            review.env[row] = Some(format!("{name} is set twice."));
+        }
+    }
+
+    review.toml = draft.to_toml();
+    review.complete = !draft.name.is_empty() && !draft.id.is_empty();
+    // The fields are fine as far as the form can tell. The parser has the last word, so that
+    // the form never writes a file `hat` would refuse.
+    if review.can_save()
+        && let Err(err) = review.draft.check(&dirs)
+    {
+        review.other = Some(shorten_text(
+            format!("{err:#}").lines().next().unwrap_or_default(),
+            &dirs.home,
+        ));
+    }
+    review
+}
+
+/// Makes an id out of a name: `Acme Corp` becomes `acme-corp`.
+pub fn slug(name: &str) -> String {
+    let mut id = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            id.push(ch.to_ascii_lowercase());
+        } else if !id.is_empty() && !id.ends_with('-') {
+            // A run of other characters becomes one dash, and none at the start.
+            id.push('-');
+        }
+    }
+    id.trim_end_matches('-').to_owned()
+}
+
+/// Writes a new context file. It does not replace a file that exists.
+pub fn create(draft: &Draft) -> Result<(), String> {
+    let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
+    context::create(&dirs, draft)
+        .map(|_| ())
+        .map_err(|err| shorten_text(&format!("{err:#}"), &dirs.home))
+}
+
+/// Remembers the color picked for a context.
+pub fn set_color(id: &str, color: u32) -> Result<(), String> {
+    let dirs = Dirs::from_env().map_err(|err| format!("{err:#}"))?;
+    let mut colors = read_colors(&dirs);
+    colors.insert(id.to_owned(), color);
+    let colors: BTreeMap<&String, String> = colors
+        .iter()
+        .map(|(id, color)| (id, format!("#{color:06X}")))
+        .collect();
+
+    let file = colors_file(&dirs);
+    let failed = |err: std::io::Error| format!("failed to write {}: {err}", file.display());
+    fs::create_dir_all(&dirs.state).map_err(failed)?;
+    // Written to the side and renamed, as the focus file is, so a reader never sees half.
+    let temp = file.with_extension("tmp");
+    let text = serde_json::to_string_pretty(&colors).map_err(|err| err.to_string())?;
+    fs::write(&temp, text + "\n").map_err(failed)?;
+    fs::rename(&temp, &file).map_err(failed)
+}
+
+/// Shows a path the way it is written in a context file, with `~` for the home directory.
+pub fn tilde(path: &Path) -> String {
+    match Dirs::from_env() {
+        Ok(dirs) => shorten(path, &dirs.home),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The app's own file: the color picked for each context, as `{"<id>": "#RRGGBB"}`. It is
+/// state, next to the focus file, because it is about this machine's app and not about `hat`.
+fn colors_file(dirs: &Dirs) -> PathBuf {
+    dirs.state.join("colors.json")
+}
+
+/// A missing or unreadable file means no colors were picked. So does an entry that is not a
+/// color.
+fn read_colors(dirs: &Dirs) -> BTreeMap<String, u32> {
+    let Ok(text) = fs::read_to_string(colors_file(dirs)) else {
+        return BTreeMap::new();
+    };
+    let entries: BTreeMap<String, String> = serde_json::from_str(&text).unwrap_or_default();
+    entries
+        .into_iter()
+        .filter_map(|(id, hex)| {
+            let color = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
+            (color <= 0x00FF_FFFF).then_some((id, color))
+        })
+        .collect()
+}
+
 fn card(context: &Context, color: u32, home: &Path) -> ContextCard {
     let tools = context
         .tools
@@ -191,6 +447,7 @@ fn card(context: &Context, color: u32, home: &Path) -> ContextCard {
             .iter()
             .map(|path| shorten(path, home))
             .collect(),
+        match_paths: context.paths.clone(),
         env: context
             .env
             .iter()

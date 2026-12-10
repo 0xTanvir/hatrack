@@ -12,11 +12,13 @@ use gpui_platform::application;
 use crate::view::RackView;
 
 mod model;
+mod new_context;
+mod text_input;
 mod theme;
 mod view;
 
 // An action is a named command. Menus and key bindings send it; a handler receives it.
-actions!(hatrack, [Quit, Reload, CloseWindow]);
+actions!(hatrack, [Quit, Reload, CloseWindow, NewContext]);
 
 fn main() {
     // `gpui` is the framework; `gpui_platform` picks the backend for the operating system.
@@ -26,8 +28,14 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-r", Reload, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
+            KeyBinding::new("cmd-n", NewContext, None),
         ]);
+        // The form and its text fields bring their own keys, which apply only inside them.
+        text_input::bind_keys(cx);
+        new_context::bind_keys(cx);
         cx.set_menus([Menu::new("Hatrack").items([
+            MenuItem::action("New Context", NewContext),
+            MenuItem::separator(),
             MenuItem::action("Reload", Reload),
             MenuItem::action("Close Window", CloseWindow),
             MenuItem::separator(),

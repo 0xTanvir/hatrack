@@ -13,6 +13,7 @@ gpui = { workspace = true }
 gpui_platform = { workspace = true }
 hat = { workspace = true }
 serde_json = { workspace = true }
+unicode-segmentation = { workspace = true }
 
 [lints]
 workspace = true
