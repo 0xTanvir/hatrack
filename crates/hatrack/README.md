@@ -61,6 +61,9 @@ replaced.
 
 **Create** shows the new hat's page. **Create and wear** also wears it for the whole machine.
 
+From a terminal, `hat new <id> --name … --path … --env NAME=VALUE` makes the same file with the
+same checks. It sets no color: the hat gets one from its id, as a hand-written one does.
+
 ## Remove a hat
 
 **Remove…** on a hat's page, Cmd-Delete, or Hatrack › Remove Hat… asks first, in a dialog that
@@ -130,8 +133,10 @@ Two `gpui_platform` features matter:
 | `src/theme.rs` | The colors |
 
 The form's file is written by `hat::hats::Draft` and `hat::hats::create` in the `hat`
-library, next to the parser, so a later `hat new` command can use the same code. Removing goes
-through `hat::hats::Removal`, which `hat rm` uses too.
+library, next to the parser, and `hat new` writes through the same two. The form's path notes
+come from `hat::hats::overlaps`, which `hat new` uses too, and `create` refuses a path another
+hat has whatever the form said, in case a hat was made meanwhile. Removing goes through
+`hat::hats::Removal`, which `hat rm` uses too.
 
 A tool's settings are shown as flat `key = value` rows, whatever the tool. That is how the app
 covers every `hat-<name>` without knowing any of them.

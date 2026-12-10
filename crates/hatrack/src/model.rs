@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use hat::hats::{self, Dirs, Draft, Hat};
+use hat::hats::{self, Dirs, Draft, Hat, Overlap};
 use hat::shell::{self, Assignment};
 use hat::tools;
 
@@ -42,6 +42,9 @@ pub struct Rack {
     pub warnings: Vec<String>,
     /// Where hat files live, with `~` for the home directory.
     pub hats_dir: String,
+    /// The hats as the `hat` library read them, for checking a new hat against them with the
+    /// library's own rules.
+    pub loaded: Vec<Hat>,
 }
 
 impl Rack {
@@ -68,8 +71,6 @@ pub struct HatCard {
     pub fingerprint: String,
     /// `[match].paths` for showing, with `~`.
     pub paths: Vec<String>,
-    /// The same paths in full, for comparing.
-    pub match_paths: Vec<PathBuf>,
     pub env: Vec<(String, String)>,
     pub tools: Vec<ToolCard>,
 }
@@ -183,6 +184,7 @@ pub fn load() -> Rack {
         installed,
         warnings,
         hats_dir,
+        loaded: loaded.hats,
     }
 }
 
@@ -286,24 +288,20 @@ pub fn review(form: &Form, rack: &Rack) -> Review {
         }
         // The same rebuild the parser does, which drops a trailing slash.
         let path: PathBuf = path.components().collect();
-        for other in &rack.hats {
-            for theirs in &other.match_paths {
-                if *theirs == path {
-                    // Two hats with one path is the case `hat` cannot decide.
-                    review.paths[row] = Some(format!("{typed} already selects {}.", other.name));
-                } else if theirs.starts_with(&path) {
-                    review.nested.push(format!(
-                        "{typed} contains {}, which selects {}. The longer path wins there.",
-                        shorten(theirs, &dirs.home),
-                        other.name
-                    ));
-                } else if path.starts_with(theirs) {
-                    review.nested.push(format!(
-                        "{typed} is inside {}, which selects {}. The longer path wins here.",
-                        shorten(theirs, &dirs.home),
-                        other.name
-                    ));
+        // `hat new` asks the same question, and `hats::create` refuses the same answer.
+        for clash in hats::overlaps(&path, &rack.loaded) {
+            let (theirs, other) = (shorten(clash.path, &dirs.home), &clash.hat.name);
+            match clash.overlap {
+                // Two hats with one path is the case `hat` cannot decide.
+                Overlap::Same => {
+                    review.paths[row] = Some(format!("{typed} already selects {other}."));
                 }
+                Overlap::Contains => review.nested.push(format!(
+                    "{typed} contains {theirs}, which selects {other}. The longer path wins there."
+                )),
+                Overlap::Inside => review.nested.push(format!(
+                    "{typed} is inside {theirs}, which selects {other}. The longer path wins here."
+                )),
             }
         }
     }
@@ -498,7 +496,6 @@ fn card(hat: &Hat, color: u32, home: &Path) -> HatCard {
         file_name: format!("{}.toml", hat.id),
         fingerprint: hat.fingerprint.chars().take(8).collect(),
         paths: hat.paths.iter().map(|path| shorten(path, home)).collect(),
-        match_paths: hat.paths.clone(),
         env: hat
             .env
             .iter()

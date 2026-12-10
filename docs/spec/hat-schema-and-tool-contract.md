@@ -103,6 +103,7 @@ The hook resolves the hat on every prompt, which is only a path comparison. Tool
 | `hat off` | Removes the pin. The shell returns to directory-based resolution. |
 | `hat why` | Explains which resolution rule picked the hat and which tool set each variable. |
 | `hat ls` | Lists hats and marks the current one. |
+| `hat new <id>` | Writes a new hat file from `--name`, `--path` and `--env`, after the checks below. `--dry-run` prints it instead. |
 | `hat rm <id>` | Deletes the hat's file after asking. `--purge` also deletes its `{state_dir}`; `--yes` skips the question. |
 | `hat doctor` | Checks that the hook is installed, hat files parse, and each `[tools.*]` section has its executable. |
 | `hat hook <shell>` | Prints the shell integration, loaded with `eval "$(hat hook zsh)"`. |
@@ -113,6 +114,8 @@ Rules:
 - **`hat wear` and `hat off` work through the hook.** A child process cannot change its parent shell's environment, so the hook defines a `hat` shell function that evaluates what the binary prints. Without the hook, both commands print how to install it.
 - **`hat`, `hat why` and `hat ls` take `--json`.** Scripts and any later GUI parse that output, never the human-readable one.
 - **Exit codes are stable.** 0 is success, 1 is failure and 2 is a usage error.
+- **`hat new` refuses what would not work.** An id that is taken or not `a-z`, `0-9` and `-`; a path another hat already has, which resolution could not decide between; a variable name the hook would refuse. A path inside or around another hat's path is allowed, with a note on which one wins. It never replaces a file, and sets no tools: a `[tools.<name>]` section is added to the file afterwards. The Hatrack form applies the same checks, through the same code.
+- **`hat new` writes paths the way a file keeps them.** A relative `--path` is taken from the current directory, and one in the home directory is written with `~`, so the file works for the same layout on another machine.
 - **`hat rm` keeps `{state_dir}` unless given `--purge`.** Tools keep files there, such as a login, and a hat made again with the same id picks them up. `--purge` also works once the file is gone. Removing the focus hat clears the focus. Shells that wear the hat take it off at their next prompt; a pin or `.hat.toml` that names it fails until it is changed. The Hatrack app removes a hat the same way.
 - **`hat rm` asks only on a terminal.** Without one, it refuses unless given `--yes`, so a script never deletes a hat by accident and never hangs on a question.
 
@@ -292,6 +295,6 @@ Each item was in the earlier draft and is left out of the first build. The right
 | `extends` between hat files | Two hats share enough settings that copying hurts. |
 | Tool ordering, required tools, a degraded exit code | Two tools depend on each other. |
 | Per-tool `status` and `doctor` | A prompt segment or GUI wants to show tool state. |
-| `hat exec`, `hat new`, `hat edit`, `hat migrate` | Scripts need one-off runs, or `schema = 2` exists. |
+| `hat exec`, `hat edit`, `hat migrate` | Scripts need one-off runs, or `schema = 2` exists. |
 | Cache of the merged environment | Measured prompt delay from the hook exceeds 10 ms. |
 | TUI, MCP server, Windows support | The CLI is in daily use. |

@@ -20,8 +20,15 @@ You need Rust 1.100.1. With rustup, `rust-toolchain.toml` installs it for you.
 ```sh
 cargo install --path crates/hat
 
-mkdir -p ~/.config/hat/hats
-cat > ~/.config/hat/hats/acme.toml <<'EOF'
+hat new acme --name "Acme Corp" --path ~/work/acme --env AWS_PROFILE=acme-dev
+
+echo 'eval "$(hat hook zsh)"' >> ~/.zshrc   # then open a new shell
+```
+
+`hat new` writes `~/.config/hat/hats/acme.toml`. The file is the hat, and you can edit it by
+hand:
+
+```toml
 schema = 1
 
 [hat]
@@ -33,9 +40,6 @@ paths = ["~/work/acme"]
 
 [env]
 AWS_PROFILE = "acme-dev"
-EOF
-
-echo 'eval "$(hat hook zsh)"' >> ~/.zshrc   # then open a new shell
 ```
 
 In the new shell:

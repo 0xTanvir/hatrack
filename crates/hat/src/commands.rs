@@ -15,6 +15,7 @@ pub(crate) mod doctor;
 pub(crate) mod export;
 pub(crate) mod hook;
 pub(crate) mod ls;
+pub(crate) mod new;
 pub(crate) mod off;
 pub(crate) mod rm;
 pub(crate) mod wear;

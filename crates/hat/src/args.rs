@@ -1,5 +1,6 @@
 //! clap definitions only. No logic lives here.
 
+use clap::builder::NonEmptyStringValueParser;
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::shell::Shell;
@@ -39,6 +40,29 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Make a new hat
+    ///
+    /// Writes ~/.config/hat/hats/<id>.toml after the checks the "New hat" form in Hatrack
+    /// makes, and never replaces a file. Tools are not set here: once the hat exists, add a
+    /// [tools.<name>] section to its file.
+    New {
+        /// The hat id: a-z, 0-9 and `-`. It names the file, and `hat wear` takes it
+        id: String,
+        /// The name shown for the hat. Without it, the id is the name
+        #[arg(short, long)]
+        name: Option<String>,
+        /// A directory that selects the hat; repeat for more. A relative path is taken from
+        /// the current directory, and one in your home is written with `~`
+        #[arg(short, long = "path", value_name = "DIR", value_parser = NonEmptyStringValueParser::new())]
+        paths: Vec<String>,
+        /// A variable the hat sets; repeat for more. The value may start with `~` and use
+        /// `{state_dir}`, the hat's own folder
+        #[arg(short, long, value_name = "NAME=VALUE", value_parser = parse_env)]
+        env: Vec<(String, String)>,
+        /// Print the file instead of writing it
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Delete a hat's file, after asking
     ///
     /// The hat's state directory, where its tools keep files such as a login, stays unless
@@ -77,6 +101,15 @@ pub enum ExportAction {
     Wear { id: String },
     /// Remove the pin
     Off,
+}
+
+/// Splits `--env NAME=VALUE` at the first `=`. Whether the name is one a shell accepts is
+/// checked later, by the rule the hook applies before it exports a variable.
+fn parse_env(arg: &str) -> Result<(String, String), String> {
+    match arg.split_once('=') {
+        Some((name, value)) if !name.is_empty() => Ok((name.to_owned(), value.to_owned())),
+        _ => Err("expected NAME=VALUE".to_owned()),
+    }
 }
 
 /// The shells `hat hook` accepts.
