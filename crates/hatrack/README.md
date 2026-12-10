@@ -17,8 +17,7 @@ cargo run -p hatrack
   hat without tools says how to add one.
 - **Wear and Take off.** Wearing a hat here wears it for the whole machine: every shell that
   has no pin, no `.hat.toml` and no matching directory wears it from its next prompt. The app
-  writes the id to `~/.local/state/hat/focus`, which the code calls the focus context; the
-  shell hook reads it.
+  writes the id to `~/.local/state/hat/focus`, and the shell hook reads it there.
 - **The "No hat" page.** Shown when nothing is selected, with a card per hat to wear.
 - **Edit TOML** hands the hat's file to your editor.
 - **New hat.** A form for a new hat, opened from the sidebar or with Cmd-N. See below.
@@ -32,8 +31,8 @@ type:
 
 | Field | Goes to | Notes |
 | --- | --- | --- |
-| Name | `[context].name` | |
-| ID | `[context].id` and the file name | Follows the name until you edit it. |
+| Name | `[hat].name` | |
+| ID | `[hat].id` and the file name | Follows the name until you edit it. |
 | Color | `~/.local/state/hat/colors.json` | The app's own file. Hat files have no `color` key. |
 | Match | `[match].paths` | Type a path or pick a folder. Empty rows are left out. |
 | Environment | `[env]` | Empty rows are left out. |
@@ -96,13 +95,13 @@ Two `gpui_platform` features matter:
 | File | Holds |
 | --- | --- |
 | `src/main.rs` | Starts the app: menu, key bindings and the window |
-| `src/model.rs` | Reads contexts through the `hat` library into plain data, checks the form, and writes the focus, a new context and its color; no gpui |
+| `src/model.rs` | Reads hats through the `hat` library into plain data, checks the form, and writes the focus, a new hat and its color; no gpui |
 | `src/view.rs` | The window's view and its `render` |
-| `src/new_context.rs` | The "New hat" form |
+| `src/new_hat.rs` | The "New hat" form |
 | `src/text_input.rs` | A one-line text field |
 | `src/theme.rs` | The colors |
 
-The form's file is written by `hat::context::Draft` and `hat::context::create` in the `hat`
+The form's file is written by `hat::hats::Draft` and `hat::hats::create` in the `hat`
 library, next to the parser, so a later `hat new` command can use the same code.
 
 A tool's settings are shown as flat `key = value` rows, whatever the tool. That is how the app

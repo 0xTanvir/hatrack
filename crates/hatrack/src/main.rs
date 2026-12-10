@@ -1,6 +1,6 @@
 //! Hatrack, the desktop app for `hat`.
 //!
-//! The app shows what the context files on this machine say. It reads them through the `hat`
+//! The app shows what the hat files on this machine say. It reads them through the `hat`
 //! library, the same code the CLI runs.
 
 use gpui::{
@@ -12,13 +12,13 @@ use gpui_platform::application;
 use crate::view::RackView;
 
 mod model;
-mod new_context;
+mod new_hat;
 mod text_input;
 mod theme;
 mod view;
 
 // An action is a named command. Menus and key bindings send it; a handler receives it.
-actions!(hatrack, [Quit, Reload, CloseWindow, NewContext]);
+actions!(hatrack, [Quit, Reload, CloseWindow, NewHat]);
 
 fn main() {
     // `gpui` is the framework; `gpui_platform` picks the backend for the operating system.
@@ -28,13 +28,13 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-r", Reload, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
-            KeyBinding::new("cmd-n", NewContext, None),
+            KeyBinding::new("cmd-n", NewHat, None),
         ]);
         // The form and its text fields bring their own keys, which apply only inside them.
         text_input::bind_keys(cx);
-        new_context::bind_keys(cx);
+        new_hat::bind_keys(cx);
         cx.set_menus([Menu::new("Hatrack").items([
-            MenuItem::action("New Hat", NewContext),
+            MenuItem::action("New Hat", NewHat),
             MenuItem::separator(),
             MenuItem::action("Reload", Reload),
             MenuItem::action("Close Window", CloseWindow),

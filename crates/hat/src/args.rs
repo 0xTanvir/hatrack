@@ -22,7 +22,7 @@ pub struct Args {
 pub enum Command {
     /// Pin a hat to this shell
     Wear {
-        /// The hat id, as in `~/.config/hat/contexts/<id>.toml`
+        /// The hat id, as in `~/.config/hat/hats/<id>.toml`
         id: String,
     },
     /// Remove the pin and return to directory-based resolution
