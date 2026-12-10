@@ -20,6 +20,7 @@ Design principles:
 | Term | Meaning |
 | --- | --- |
 | Context | A named working environment, usually one company or client. Defined by one TOML file. |
+| Hat | What the CLI and the Hatrack app call a context, as in wearing a different hat for each job. Code, files, `--json` output and the tool contract say context. |
 | `hat` | The core binary and CLI. Resolves which context applies, runs tools, and merges their results. |
 | Tool | An executable named `hat-<name>` that applies one concern, such as git identity, for a context. |
 | Hook | A shell function installed by `hat hook`. It lets `hat` change the current shell's environment. |

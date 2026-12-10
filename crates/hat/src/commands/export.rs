@@ -40,7 +40,7 @@ pub(crate) fn run(shell: Shell, action: Option<ExportAction>) -> Result<ExitStat
                 for err in &loaded.errors {
                     eprintln!("hat: warning: {}", format!("{err:#}").trim_end());
                 }
-                bail!("unknown context `{id}`; `hat ls` lists the contexts");
+                bail!("unknown hat `{id}`; `hat ls` lists the hats");
             }
             Some(id)
         }
@@ -95,7 +95,7 @@ pub(crate) fn run(shell: Shell, action: Option<ExportAction>) -> Result<ExitStat
             enter(resolution.context, &cwd, wanted, reported)
         } else {
             if let Some(left) = &old.context {
-                eprintln!("hat: left {}", left.id);
+                eprintln!("hat: took off {}", left.id);
             }
             Target {
                 reported,

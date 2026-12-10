@@ -28,7 +28,7 @@ struct Entry<'a> {
 impl fmt::Display for Report<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.contexts.is_empty() {
-            return write!(f, "no contexts in {}", self.dir.display());
+            return write!(f, "no hats in {}", self.dir.display());
         }
 
         let width = self

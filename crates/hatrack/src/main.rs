@@ -34,7 +34,7 @@ fn main() {
         text_input::bind_keys(cx);
         new_context::bind_keys(cx);
         cx.set_menus([Menu::new("Hatrack").items([
-            MenuItem::action("New Context", NewContext),
+            MenuItem::action("New Hat", NewContext),
             MenuItem::separator(),
             MenuItem::action("Reload", Reload),
             MenuItem::action("Close Window", CloseWindow),

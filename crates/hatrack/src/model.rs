@@ -192,7 +192,7 @@ pub fn wear(id: Option<&str>) -> Result<(), String> {
     context::write_focus(&dirs, id).map_err(|err| format!("{err:#}"))
 }
 
-/// What the "New context" form holds, as typed.
+/// What the "New hat" form holds, as typed.
 #[derive(Debug, Clone, Default)]
 pub struct Form {
     pub name: String,

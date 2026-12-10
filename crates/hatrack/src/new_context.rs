@@ -1,4 +1,4 @@
-//! The "New context" form: a name, an id, a color, the paths that select the context and the
+//! The "New hat" form: a name, an id, a color, the paths that select the context and the
 //! variables it sets, next to the file they make.
 //!
 //! The form has no settings for tools. A tool's settings are a `[tools.<name>]` section the
@@ -274,7 +274,7 @@ impl NewContextForm {
                         div()
                             .text_size(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("New context"),
+                            .child("New hat"),
                     )
                     .child(mono(file, 12.).truncate().text_color(c(MUTED))),
             )
@@ -366,8 +366,8 @@ impl NewContextForm {
                 .children(problems.into_iter().map(problem))
         } else if self.review.draft.paths.is_empty() {
             div().child(note(
-                "With no path, the context applies when it is worn, pinned with hat wear, or \
-                 named by a .hat.toml.",
+                "With no path, a shell only wears this hat when it is worn here, pinned with \
+                 hat wear, or named by a .hat.toml.",
             ))
         } else if !self.review.nested.is_empty() {
             div()
@@ -382,7 +382,7 @@ impl NewContextForm {
                 .gap_2()
                 .child(dot(6., OK))
                 .child(note(
-                    "No overlap with other contexts. Repos can also opt in with a .hat.toml.",
+                    "No overlap with other hats. Repos can also opt in with a .hat.toml.",
                 ))
         };
 
@@ -446,7 +446,7 @@ impl NewContextForm {
                         },
                     )))
                     .child(note(
-                        "Values may start with ~ and use {state_dir}, this context's own folder.",
+                        "Values may start with ~ and use {state_dir}, this hat's own folder.",
                     )),
             )
     }
@@ -534,7 +534,7 @@ impl NewContextForm {
                     .line_height(relative(1.5))
                     .text_color(c(MUTED))
                     .child(
-                        "Tools are not set up here. Once the context exists, add a \
+                        "Tools are not set up here. Once the hat exists, add a \
                          [tools.<name>] section to its file with Edit TOML on its page.",
                     ),
             )
@@ -551,7 +551,7 @@ impl NewContextForm {
         } else if problems > 1 {
             (format!("{problems} problems to fix before saving"), WARNING)
         } else if !self.review.complete {
-            ("A context needs a name and an id.".to_owned(), MUTED)
+            ("A hat needs a name and an id.".to_owned(), MUTED)
         } else {
             (String::new(), MUTED)
         };
