@@ -49,17 +49,17 @@ impl fmt::Display for Report<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (&self.context, &self.source, self.file, self.state_dir) {
             (Some(context), Some(source), Some(file), Some(state_dir)) => {
-                writeln!(f, "context  {} ({})", context.id, context.name)?;
+                writeln!(f, "hat      {} ({})", context.id, context.name)?;
                 writeln!(f, "rule     {source}")?;
                 writeln!(f, "file     {}", file.display())?;
                 write!(f, "state    {}", state_dir.display())?;
             }
             _ => write!(
                 f,
-                "no context\n\
+                "no hat\n\
                  {PIN_VAR} is not set, no {MARKER_FILE} is in {cwd} or above it, \
                  no [match].paths entry is a prefix of it, \
-                 and no focus context is worn",
+                 and no hat is worn in Hatrack",
                 cwd = self.cwd.display()
             )?,
         }
@@ -117,9 +117,9 @@ pub(crate) fn run(printer: Printer) -> Result<ExitStatus> {
                 .to_owned(),
         )
     } else if wanted != in_shell {
-        let now = in_shell.map_or("no context".to_owned(), |id| format!("`{id}`"));
+        let now = in_shell.map_or("no hat".to_owned(), |id| format!("`{id}`"));
         Some(format!(
-            "This shell still has {now} applied. It changes at the next prompt."
+            "This shell still wears {now}. It changes at the next prompt."
         ))
     } else {
         state

@@ -4,9 +4,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::shell::Shell;
 
-/// Switch a shell between company contexts.
+/// Switch a shell between hats, one for each company or client you work for.
 ///
-/// With no subcommand, prints the current context and why it applies.
+/// With no subcommand, prints the current hat and why it applies.
 #[derive(Debug, Parser)]
 #[command(name = "hat", version, args_conflicts_with_subcommands = true)]
 pub struct Args {
@@ -20,26 +20,26 @@ pub struct Args {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Pin this shell to a context
+    /// Pin a hat to this shell
     Wear {
-        /// The context id, as in `~/.config/hat/contexts/<id>.toml`
+        /// The hat id, as in `~/.config/hat/contexts/<id>.toml`
         id: String,
     },
     /// Remove the pin and return to directory-based resolution
     Off,
-    /// Explain which resolution rule picked the current context
+    /// Explain which resolution rule picked the current hat
     Why {
         /// Print JSON instead of human-readable text
         #[arg(long)]
         json: bool,
     },
-    /// List contexts and mark the current one
+    /// List hats and mark the current one
     Ls {
         /// Print JSON instead of human-readable text
         #[arg(long)]
         json: bool,
     },
-    /// Check context files and the tools they name
+    /// Check hat files and the tools they name
     Doctor,
     /// Print the shell integration, loaded with `eval "$(hat hook zsh)"`
     Hook { shell: HookShell },
@@ -57,7 +57,7 @@ pub enum Command {
 /// What the `hat` shell function forwards to `hat export`.
 #[derive(Debug, Subcommand)]
 pub enum ExportAction {
-    /// Pin this shell to a context
+    /// Pin a hat to this shell
     Wear { id: String },
     /// Remove the pin
     Off,

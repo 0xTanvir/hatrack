@@ -1,5 +1,5 @@
-//! The main window: a title bar, the sidebar, and the selected context or the "No context" page.
-//! While a context is being made, the "New context" form takes the place of both.
+//! The main window: a title bar, the sidebar, and the selected context or the "No hat" page.
+//! While a context is being made, the "New hat" form takes the place of both.
 //!
 //! gpui redraws by calling `render` again. The view keeps its data and the selection; every
 //! element is rebuilt from those on each call, so there is nothing to keep in sync by hand.
@@ -28,11 +28,11 @@ const GRID_GAP: f32 = 12.;
 
 pub struct RackView {
     rack: Rack,
-    /// The id of the context on show. `None` shows the "No context" page.
+    /// The id of the context on show. `None` shows the "No hat" page.
     selected: Option<String>,
     /// Why the last wear or take off failed.
     error: Option<String>,
-    /// The "New context" form, while it is open.
+    /// The "New hat" form, while it is open.
     form: Option<Entity<NewContextForm>>,
     focus: FocusHandle,
 }
@@ -85,13 +85,13 @@ impl RackView {
     fn wear(&mut self, id: Option<String>, cx: &mut Context<'_, Self>) {
         self.error = model::wear(id.as_deref()).err();
         if self.error.is_none() {
-            // Taking off goes back to the "No context" page.
+            // Taking off goes back to the "No hat" page.
             self.selected = id;
         }
         self.reload(cx);
     }
 
-    /// Opens the "New context" form. It stays until it sends a [`FormEvent`].
+    /// Opens the "New hat" form. It stays until it sends a [`FormEvent`].
     fn open_form(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.form.is_some() {
             return;
@@ -150,7 +150,7 @@ impl RackView {
     fn titlebar(&self) -> impl IntoElement + use<> {
         let (color, label) = match self.worn() {
             Some(context) => (context.color, format!("wearing {}", context.id)),
-            None => (IDLE, "no context".to_owned()),
+            None => (IDLE, "no hat".to_owned()),
         };
 
         div()
@@ -290,7 +290,7 @@ impl RackView {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(sidebar_label("Contexts"))
+                            .child(sidebar_label("Hats"))
                             .children(contexts)
                             .child(
                                 div()
@@ -309,7 +309,7 @@ impl RackView {
                                     }))
                                     // As wide as a context's color square, so the labels line up.
                                     .child(div().w(px(10.)).flex().justify_center().child("+"))
-                                    .child("New context")
+                                    .child("New hat")
                                     .child(div().flex_1())
                                     .child(mono("⌘N", 11.)),
                             ),
@@ -340,7 +340,7 @@ impl RackView {
         let warnings: Vec<&String> = self.error.iter().chain(&self.rack.warnings).collect();
         let (color, title, body) = if warnings.is_empty() {
             let count = self.rack.contexts.len();
-            let noun = if count == 1 { "context" } else { "contexts" };
+            let noun = if count == 1 { "hat" } else { "hats" };
             (
                 OK,
                 "hat doctor · all good".to_owned(),
@@ -424,10 +424,10 @@ impl RackView {
                                         .text_color(c(TEXT_SOFT))
                                         .line_height(relative(1.45))
                                         .child(
-                                            "This context only sets its variables. To have a \
-                                             tool act on it, add a [tools.<name>] section with \
-                                             Edit TOML; hat then runs hat-<name> with that \
-                                             section when a shell enters the context.",
+                                            "This hat only sets its variables. To have a tool \
+                                             act on it, add a [tools.<name>] section with Edit \
+                                             TOML; hat then runs hat-<name> with that section \
+                                             when a shell puts the hat on.",
                                         ),
                                 ),
                             );
@@ -451,7 +451,7 @@ impl RackView {
                         .gap_3()
                         .child(heading("hat has changed nothing"))
                         .child(div().text_color(c(TEXT_SOFT)).line_height(relative(1.45)).child(
-                            "No context is worn for this machine. A shell still picks one from a \
+                            "No hat is worn for this machine. A shell still picks one from a \
                              pin, a .hat.toml or its directory; every other shell uses your own \
                              settings.",
                         )),
@@ -459,22 +459,18 @@ impl RackView {
         }
     }
 
-    /// The "Wear a context" grid of the "No context" page.
+    /// The "Wear a hat" grid of the "No hat" page.
     fn wear_cards(&self, columns: u16, cx: &mut Context<'_, Self>) -> Div {
-        let section = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(heading("Wear a context"));
+        let section = div().flex().flex_col().gap_3().child(heading("Wear a hat"));
         if self.rack.contexts.is_empty() {
             return section
                 .child(div().text_color(c(MUTED)).child(format!(
-                    "No contexts yet. A context is a file named <id>.toml in {}.",
+                    "No hats yet. A hat is a file named <id>.toml in {}.",
                     self.rack.contexts_dir
                 )))
                 .child(
                     div().flex().child(
-                        button("first-context", "New context").on_click(
+                        button("first-context", "New hat").on_click(
                             cx.listener(|this, _, window, cx| this.open_form(window, cx)),
                         ),
                     ),
@@ -604,7 +600,7 @@ fn match_summary(context: &ContextCard) -> String {
 /// The name, file and state of a context, with its buttons.
 fn context_header(context: &ContextCard, is_worn: bool, cx: &mut Context<'_, RackView>) -> Div {
     let badge = if is_worn {
-        chip("Worn · focus context")
+        chip("Worn · whole machine")
             .bg(c(context.color))
             .text_color(c(ON_COLOR))
     } else {
@@ -695,7 +691,7 @@ fn no_context_header() -> Div {
                         .border_dashed()
                         .border_color(c(MUTED)),
                 )
-                .child(title("No context"))
+                .child(title("No hat"))
                 .child(
                     chip("Nothing worn")
                         .bg(c(SELECTED))
@@ -710,7 +706,7 @@ fn no_context_header() -> Div {
                 .text_color(c(MUTED))
                 .child(mono("why", 12.).text_color(c(TEXT_CHIP)))
                 .child(mono(
-                    "no context worn · shells still pick one from their directory or .hat.toml",
+                    "no hat worn · shells still pick one from their directory or .hat.toml",
                     12.,
                 )),
         )
@@ -869,7 +865,7 @@ fn environment(context: &ContextCard, is_worn: bool) -> Div {
                     .border_color(c(CARD_BORDER))
                     .text_size(px(12.))
                     .text_color(c(MUTED))
-                    .child("This context's [env] section sets no variables."),
+                    .child("This hat's [env] section sets no variables."),
             )
         })
 }

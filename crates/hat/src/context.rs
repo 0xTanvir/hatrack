@@ -168,7 +168,7 @@ impl Context {
         let text = fs::read_to_string(file)
             .with_context(|| format!("failed to read {}", file.display()))?;
         Self::parse(&text, file, dirs)
-            .with_context(|| format!("invalid context file {}", file.display()))
+            .with_context(|| format!("invalid hat file {}", file.display()))
     }
 
     fn parse(text: &str, file: &Path, dirs: &Dirs) -> Result<Self> {
@@ -178,7 +178,9 @@ impl Context {
         match probe.schema {
             Some(SCHEMA_VERSION) => {}
             Some(other) => {
-                bail!("unsupported schema {other}; this hat understands schema {SCHEMA_VERSION}")
+                bail!(
+                    "unsupported schema {other}; this version of hat understands schema {SCHEMA_VERSION}"
+                )
             }
             None => bail!("missing required key `schema`"),
         }
@@ -187,11 +189,11 @@ impl Context {
         let RawMeta { id, name } = raw.context;
 
         if !is_valid_id(&id) {
-            bail!("context id `{id}` may only contain a-z, 0-9 and `-`");
+            bail!("hat id `{id}` may only contain a-z, 0-9 and `-`");
         }
         // The file name is the id. That keeps ids unique without a second check.
         if file.file_stem().and_then(|stem| stem.to_str()) != Some(id.as_str()) {
-            bail!("context id `{id}` does not match the file name; the file must be `{id}.toml`");
+            bail!("hat id `{id}` does not match the file name; the file must be `{id}.toml`");
         }
 
         let state_dir = dirs.state_dir(&id);
@@ -305,7 +307,7 @@ pub fn expand_tilde(value: &str, home: &Path) -> String {
     }
 }
 
-/// A context that is not a file yet. The Hatrack app fills one in from its "New context" form.
+/// A context that is not a file yet. The Hatrack app fills one in from its "New hat" form.
 ///
 /// A draft has no `[tools.*]` sections: a tool's settings are added to the file afterwards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -362,7 +364,7 @@ pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Context> {
     // Checked before anything is written, so a draft that would not load leaves no file behind.
     let context = draft
         .check(dirs)
-        .with_context(|| format!("context `{}` is not valid", draft.id))?;
+        .with_context(|| format!("hat `{}` is not valid", draft.id))?;
 
     let dir = dirs.contexts_dir();
     fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
@@ -464,7 +466,7 @@ impl fmt::Display for Source {
             Source::Pin => write!(f, "pinned by {PIN_VAR}"),
             Source::Marker { file } => write!(f, "named by {}", file.display()),
             Source::Path { prefix } => write!(f, "matched path {}", prefix.display()),
-            Source::Focus => write!(f, "the focus context, worn in Hatrack"),
+            Source::Focus => write!(f, "worn in Hatrack for the whole machine"),
         }
     }
 }
@@ -488,8 +490,8 @@ pub fn resolve<'a>(
     focus: Option<&str>,
 ) -> Result<Option<Resolution<'a>>> {
     if let Some(id) = pinned {
-        let context = find(contexts, id)
-            .with_context(|| format!("{PIN_VAR} names unknown context `{id}`"))?;
+        let context =
+            find(contexts, id).with_context(|| format!("{PIN_VAR} names unknown hat `{id}`"))?;
         return Ok(Some(Resolution {
             context,
             source: Source::Pin,
@@ -499,7 +501,7 @@ pub fn resolve<'a>(
     if let Some(file) = find_marker(cwd) {
         let id = read_marker(&file)?;
         let context = find(contexts, &id)
-            .with_context(|| format!("{} names unknown context `{id}`", file.display()))?;
+            .with_context(|| format!("{} names unknown hat `{id}`", file.display()))?;
         return Ok(Some(Resolution {
             context,
             source: Source::Marker { file },
@@ -571,7 +573,7 @@ fn longest_prefix<'a>(contexts: &'a [Context], cwd: &Path) -> Result<Option<Reso
         .find(|(other, path)| *path == prefix && other.id != context.id)
     {
         bail!(
-            "contexts `{}` and `{}` both match {}; remove the path from one of them",
+            "hats `{}` and `{}` both match {}; remove the path from one of them",
             context.id,
             other.id,
             prefix.display()

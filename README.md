@@ -1,15 +1,18 @@
 # hatrack
 
-`hat` switches a shell between company contexts. A context is one TOML file that names the
-directories it applies to, the environment variables to export and the tools to run, such as a
-tool that sets your git identity. Tools are separate `hat-<name>` executables that follow a
-small JSON contract.
+`hat` switches a shell between hats, one for each company or client you work for. A hat is one
+TOML file that names the directories it applies to, the environment variables to export and the
+tools to run, such as a tool that sets your git identity. Tools are separate `hat-<name>`
+executables that follow a small JSON contract.
+
+The file format, the tool contract and the code call a hat a context. That is why the example
+below writes a `[context]` section into `~/.config/hat/contexts/`.
 
 The design is in [docs/spec/context-schema-and-tool-contract.md](docs/spec/context-schema-and-tool-contract.md).
 
 ## Status
 
-Early, but usable in zsh: the hook switches contexts as you move between directories, exports
+Early, but usable in zsh: the hook switches hats as you move between directories, exports
 `[env]`, runs `hat-<name>` tools and restores the shell when you leave. Bash and fish are not
 supported yet, and there are no tests.
 
@@ -43,18 +46,17 @@ In the new shell:
 ```sh
 cd ~/work/acme     # hat: wearing acme (Acme Corp)
 hat why            # the rule that picked acme, and which section set each variable
-cd ~               # hat: left acme
+cd ~               # hat: took off acme
 hat wear acme      # pin this shell to acme, wherever it is
 hat off            # remove the pin
-hat doctor         # check context files, tool executables and the hook
+hat doctor         # check hat files, tool executables and the hook
 ```
 
 ## Desktop app
 
-Hatrack is a desktop app that shows the contexts on this machine and lets you wear one for the
-whole machine: shells with no pin, no `.hat.toml` and no matching directory then use it. It
-also has a form that writes a new context file. It runs on macOS; Linux and Windows are
-planned.
+Hatrack is a desktop app that shows the hats on this machine and lets you wear one for the
+whole machine: shells with no pin, no `.hat.toml` and no matching directory then wear it. It
+also has a form that makes a new hat. It runs on macOS; Linux and Windows are planned.
 
 ```sh
 cargo run -p hatrack

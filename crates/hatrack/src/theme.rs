@@ -32,7 +32,7 @@ pub const IDLE: u32 = 0x003A_3E45;
 pub const OK: u32 = 0x004C_C38A;
 pub const WARNING: u32 = 0x00E8_B339;
 
-/// The "New context" dialog and what is behind it.
+/// The "New hat" dialog and what is behind it.
 pub const BACKDROP: u32 = 0x000A_0B0C;
 pub const DIALOG: u32 = 0x0012_1418;
 pub const DIALOG_FOOT: u32 = 0x0010_1216;

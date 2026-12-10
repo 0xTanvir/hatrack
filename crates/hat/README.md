@@ -3,6 +3,9 @@
 The `hat` binary and the library behind it. See the [repository README](../../README.md) for
 what it does and the [spec](../../docs/spec/context-schema-and-tool-contract.md) for the design.
 
+What `hat` prints calls a context a hat. The code, the context files, `--json` output and the
+tool contract keep the word context, so `context.rs` is where hats are read and resolved.
+
 ## Source layout
 
 | File | Holds |

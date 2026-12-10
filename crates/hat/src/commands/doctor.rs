@@ -18,11 +18,7 @@ pub(crate) fn run() -> Result<ExitStatus> {
     let mut failed = false;
 
     if files.is_empty() {
-        writeln!(
-            out,
-            "warn  no context files in {}",
-            dirs.contexts_dir().display()
-        )?;
+        writeln!(out, "warn  no hats in {}", dirs.contexts_dir().display())?;
     }
 
     for file in &files {

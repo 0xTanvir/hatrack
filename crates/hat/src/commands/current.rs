@@ -22,7 +22,7 @@ impl fmt::Display for Report<'_> {
             (Some(context), Some(source)) => {
                 write!(f, "{} ({}): {source}", context.id, context.name)
             }
-            _ => write!(f, "no context"),
+            _ => write!(f, "no hat"),
         }
     }
 }
