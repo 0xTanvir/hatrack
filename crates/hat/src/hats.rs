@@ -305,7 +305,8 @@ pub fn expand_tilde(value: &str, home: &Path) -> String {
     }
 }
 
-/// A hat that is not a file yet. The Hatrack app fills one in from its "New hat" form.
+/// A hat that is not a file yet. The Hatrack app fills one in from its "New hat" form, and
+/// `hat new` from its arguments.
 ///
 /// A draft has no `[tools.*]` sections: a tool's settings are added to the file afterwards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -356,13 +357,91 @@ impl Draft {
     }
 }
 
-/// Writes a draft as a new hat file and returns the hat it holds. It never replaces a
-/// file: an id that is taken is an error.
-pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Hat> {
-    // Checked before anything is written, so a draft that would not load leaves no file behind.
+/// How a path relates to a path another hat has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlap {
+    /// The same directory. Resolution cannot pick between two hats there, so [`create`]
+    /// refuses it.
+    Same,
+    /// Inside the other path. The longer path wins, so in here the new path's hat does.
+    Inside,
+    /// Around the other path, which keeps its own hat.
+    Contains,
+}
+
+/// A path of another hat that a path overlaps.
+#[derive(Debug, Clone, Copy)]
+pub struct Clash<'a> {
+    pub hat: &'a Hat,
+    /// The other hat's path, in full.
+    pub path: &'a Path,
+    pub overlap: Overlap,
+}
+
+/// Every path of `hats` that `path` is, lies inside or contains.
+///
+/// `path` must be absolute and without a trailing slash, the way [`Hat::paths`] keeps paths.
+/// The "New hat" form and `hat new` both report overlaps from this list.
+pub fn overlaps<'a>(path: &Path, hats: &'a [Hat]) -> Vec<Clash<'a>> {
+    let mut clashes = Vec::new();
+    for hat in hats {
+        for theirs in &hat.paths {
+            let overlap = if theirs == path {
+                Overlap::Same
+            } else if path.starts_with(theirs) {
+                Overlap::Inside
+            } else if theirs.starts_with(path) {
+                Overlap::Contains
+            } else {
+                continue;
+            };
+            clashes.push(Clash {
+                hat,
+                path: theirs,
+                overlap,
+            });
+        }
+    }
+    clashes
+}
+
+/// Checks a draft the way [`create`] does, without writing anything: its text loads, its id
+/// has no file yet, and none of its paths is one that another hat already has. It reads the
+/// hat files to know the other hats.
+pub fn check_new(dirs: &Dirs, draft: &Draft) -> Result<Hat> {
     let hat = draft
         .check(dirs)
         .with_context(|| format!("hat `{}` is not valid", draft.id))?;
+
+    // Asked before the paths: making a hat a second time should say that, and not that its
+    // paths are taken by itself.
+    if fs::symlink_metadata(&hat.file).is_ok() {
+        bail!("hat `{}` already exists: {}", hat.id, hat.file.display());
+    }
+
+    // A file that does not load is left out, because its paths are not known.
+    let others = load_all(dirs)?.hats;
+    for path in &hat.paths {
+        if let Some(clash) = overlaps(path, &others)
+            .into_iter()
+            .find(|clash| clash.overlap == Overlap::Same)
+        {
+            bail!(
+                "hat `{}` already has the path {}; hat could not decide between two hats there",
+                clash.hat.id,
+                path.display()
+            );
+        }
+    }
+    Ok(hat)
+}
+
+/// Writes a draft as a new hat file and returns the hat it holds. It never replaces a
+/// file: an id that is taken is an error, and so is a path another hat already has.
+pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Hat> {
+    // Checked before anything is written, so a draft that would not load, or that would make
+    // a directory ambiguous, leaves no file behind.
+    let hat = check_new(dirs, draft)?;
 
     let dir = dirs.hats_dir();
     fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
@@ -374,7 +453,9 @@ pub fn create(dirs: &Dirs, draft: &Draft) -> Result<Hat> {
         .create_new(true)
         .open(&hat.file)
         .map_err(|err| match err.kind() {
-            io::ErrorKind::AlreadyExists => anyhow!("{} already exists", hat.file.display()),
+            io::ErrorKind::AlreadyExists => {
+                anyhow!("hat `{}` already exists: {}", hat.id, hat.file.display())
+            }
             _ => anyhow!(err).context(format!("failed to create {}", hat.file.display())),
         })?;
     file.write_all(draft.to_toml().as_bytes())
